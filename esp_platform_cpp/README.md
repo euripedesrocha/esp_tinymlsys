@@ -4,18 +4,20 @@ C++ resource wrappers for ESP-IDF applications. The component owns native driver
 handles and exposes their configuration, operations, and error codes through C++
 interfaces. It can be used directly from a FreeRTOS application.
 
-The component currently provides `esp::platform::gptimer`, a wrapper for
-ESP-IDF's general-purpose hardware timer driver. It supports counter access,
-alarms, interrupt callbacks, and waiting for callbacks to finish before releasing
-their state.
+The component provides `esp::platform::gptimer`, a wrapper for ESP-IDF's
+general-purpose hardware timer driver, and `esp::platform::i2c` wrappers for
+native I2C master buses and devices. GPTimer supports counter access, alarms,
+interrupt callbacks, and waiting for callbacks to finish before releasing their
+state. I2C provides synchronous byte-span transfers.
 
 ## Requirements
 
-- ESP-IDF 6.0 or newer and a target with GPTimer support.
+- ESP-IDF 6.0 or newer and a target supporting the peripherals used.
 - A C++26 compiler supporting `-fcontracts`. The component enables this flag.
 - The `esp_freertos_cpp` component.
-- `CONFIG_GPTIMER_ISR_CACHE_SAFE` disabled. The current wrapper does not support
-  this configuration.
+- `CONFIG_GPTIMER_ISR_CACHE_SAFE` disabled when using the GPTimer wrapper.
+- On targets with I2C support, `CONFIG_COMPILER_CXX_EXCEPTIONS=y` is required
+  to build the I2C wrapper.
 
 ## Add to an application
 
@@ -83,3 +85,39 @@ Prevent other code from restarting the timer while it joins; callbacks may
 update alarms but must not restart counting during that interval. The destructor
 also joins callbacks. Declare the handler and its state before the timer so they
 outlive it and its callbacks.
+
+## I2C operations
+
+Include `esp_platform_cpp/i2c.hpp`. Construct `esp::platform::i2c::master_bus`
+from an `i2c_master_bus_config_t`, then construct a `device` from that bus and
+an `i2c_device_config_t`. `device::write`, `read`, and `transmit_receive` take
+`std::span` buffers and a `std::chrono::milliseconds` timeout. The combined
+operation uses a repeated START without an intervening STOP. A timeout must be
+nonnegative and fit in `int` milliseconds. Transfers return
+`std::expected<void, esp_err_t>`; check the result for native driver errors.
+
+Bus construction throws `std::system_error` if ESP-IDF cannot create the native
+bus. Device construction requires `configuration.scl_speed_hz > 0`; violating
+this precondition is a contract failure. If ESP-IDF cannot allocate the native
+device, construction throws `std::system_error`. These exceptions carry an
+`std::error_code` using `esp::platform::idf_category()`;
+`make_error_code(esp_err_t)` creates codes in the same category. The category's
+messages use `esp_err_to_name`.
+
+The wrappers are noncopyable and nonmovable. Keep the bus alive longer than all
+devices created from it. Construct and destroy resources and perform synchronous
+transfers from task context.
+
+Native resource deletion errors are logged with `ESP_LOGE`; destruction
+continues after the error.
+
+Synchronous transfer spans must remain valid for the call. The constrained
+`invoke` member forwards an action and its arguments to the native handle when
+the action is invocable for that handle type. The action follows ESP-IDF's
+execution-context and buffer-lifetime requirements. Use synchronous driver
+configuration for blocking transfers. Native asynchronous operations borrow
+their buffers until completion.
+
+See [I2C wrapper tests](test_apps/catch2/main/test_i2c.cpp) for native-call and
+transfer examples. The test app README describes its emulator and hardware
+profiles.

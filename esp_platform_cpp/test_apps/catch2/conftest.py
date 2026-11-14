@@ -10,19 +10,45 @@ collect_ignore = ["managed_components"]
 
 
 def pytest_addoption(parser):
-    if getattr(parser, "_esp_idf_options_registered", False):
-        return
     group = parser.getgroup("esp-idf apps")
+    if not getattr(parser, "_esp_idf_options_registered", False):
+        group.addoption(
+            "--run-on", choices=("emulator", "host", "target"), default="emulator",
+            help="Execution mode; this app supports emulator and target",
+        )
+        parser._esp_idf_options_registered = True
     group.addoption(
-        "--run-on", choices=("emulator", "host", "target"), default="emulator",
-        help="Execution mode; this app supports emulator and target",
+        "--suite", choices=("core", "faults", "hardware"), default=None,
+        help="Test profile; defaults to core and faults on emulator, hardware on target",
     )
-    parser._esp_idf_options_registered = True
+
+
+def selected_suites(config):
+    mode = config.getoption("run_on")
+    suite = config.getoption("suite")
+    if mode == "host":
+        raise pytest.UsageError("The native platform app has no host peripheral emulation")
+    if suite and suite not in ("core", "faults", "hardware"):
+        raise pytest.UsageError(f"Suite {suite} is not a platform suite")
+    suites = [suite] if suite else (["core", "faults"] if mode == "emulator" else ["hardware"])
+    if mode == "target" and suites != ["hardware"]:
+        raise pytest.UsageError("Target runs require --suite hardware")
+    if mode == "emulator" and "hardware" in suites:
+        raise pytest.UsageError("Hardware suite requires --run-on target")
+    if mode == "emulator" and "core" in suites and config.getoption("target") not in (None, "esp32s3"):
+        raise pytest.UsageError("The simulated register device currently requires esp32s3; other chips support build-only validation")
+    if mode == "target" and config.getoption("target") not in (None, "esp32s3"):
+        raise pytest.UsageError("The physical fixture requires the ESP32-S3 XIAOML Kit")
+    return suites
 
 
 def pytest_configure(config):
-    if config.getoption("run_on") == "host" or config.getoption("target") == "linux":
-        raise pytest.UsageError("Native GPTimer tests require an ESP target or emulator")
+    selected_suites(config)
+
+
+@pytest.fixture(scope="session")
+def suite(request):
+    return request.param
 
 
 @pytest.fixture(scope="session")
@@ -36,6 +62,8 @@ def target(request):
 
 
 def pytest_generate_tests(metafunc):
+    if "suite" in metafunc.fixturenames:
+        metafunc.parametrize("suite", selected_suites(metafunc.config), indirect=True, scope="session")
     if "target" in metafunc.fixturenames:
         chip = metafunc.config.getoption("target") or "esp32s3"
         metafunc.parametrize("target", [chip], indirect=True, scope="session")
@@ -47,14 +75,20 @@ def app_path(pytestconfig):
 
 
 @pytest.fixture(scope="session")
-def build_dir(pytestconfig, app_path, target):
+def build_dir(pytestconfig, app_path, target, suite):
     app = Path(app_path)
-    build = (app / (pytestconfig.getoption("build_dir") or f"build_{target}_core")).resolve()
+    profile = suite
+    default_build = f"build_{target}_{profile}"
+    explicit_build = pytestconfig.getoption("build_dir")
+    if explicit_build and len(selected_suites(pytestconfig)) > 1:
+        raise pytest.UsageError("An explicit --build-dir requires selecting one --suite")
+    build = (app / (explicit_build or default_build)).resolve()
     build.mkdir(parents=True, exist_ok=True)
     defaults = [app / "sdkconfig.defaults"]
-    profile = app / f"sdkconfig.ci.{target}"
-    if profile.is_file():
-        defaults.append(profile)
+    chip_profile = app / f"sdkconfig.ci.{target}"
+    if chip_profile.is_file():
+        defaults.append(chip_profile)
+    defaults.append(app / f"sdkconfig.suite.{profile}")
     command = ["idf.py"]
     command.extend(
         [
@@ -69,6 +103,10 @@ def build_dir(pytestconfig, app_path, target):
     )
     command.append("build")
     command.extend(["merge-bin", "-o", str(build / "merged-binary.bin")])
+    stamp = build / "platform-test-profile"
+    if stamp.exists() and stamp.read_text().strip() != f"{target}:{profile}":
+        raise pytest.UsageError("Build directory belongs to a different target/profile; use a separate directory")
+    stamp.write_text(f"{target}:{profile}\n")
     log_path = build / "pytest-build.log"
     logging.info("Building %s for %s; log: %s", app.name, target, log_path)
     with log_path.open("w") as log:
@@ -76,6 +114,17 @@ def build_dir(pytestconfig, app_path, target):
     if result.returncode:
         pytest.fail(
             f"Build failed; log: {log_path}\n{log_path.read_text(errors='replace')[-6000:]}",
+            pytrace=False,
+        )
+    expected = {
+        "core": "CONFIG_PLATFORM_TEST_EMULATOR=y",
+        "faults": "CONFIG_PLATFORM_TEST_FAULTS=y",
+        "hardware": "CONFIG_PLATFORM_TEST_HARDWARE=y",
+    }[profile]
+    if expected not in (build / "sdkconfig").read_text().splitlines():
+        pytest.fail(
+            f"Build configuration does not select {profile}; use a fresh build directory. "
+            f"Expected {expected} in {build / 'sdkconfig'}",
             pytrace=False,
         )
     return str(build)

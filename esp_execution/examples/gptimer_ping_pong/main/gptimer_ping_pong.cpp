@@ -4,6 +4,7 @@
 #include <chrono>
 #include <contracts>
 #include <cstdint>
+#include <exception>
 
 #include <esp_log.h>
 #include <esp_system.h>
@@ -26,6 +27,9 @@ namespace {
 namespace execution = esp::execution;
 
 struct describe_error {
+    auto operator()(std::exception_ptr) const noexcept -> const char* {
+        return "Deferred sender construction or connection failed";
+    }
     auto operator()(esp_err_t error) const noexcept -> const char* {
         return esp_err_to_name(error);
     }

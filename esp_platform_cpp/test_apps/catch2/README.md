@@ -1,29 +1,28 @@
-# GPTimer tests
+# Native platform tests
 
-This Catch2 app exercises the `esp_platform_cpp` GPTimer wrapper.
-[`main/test_gptimer.cpp`](main/test_gptimer.cpp) covers counter access, duration
-conversion, counting direction, alarm errors, callback lifetime, counter reuse,
-and joining executing or pending callbacks on another core. Multicore cases are
-guarded on unicore targets. The app requires GPTimer support and does not build
-with `CONFIG_GPTIMER_ISR_CACHE_SAFE` enabled.
+This Catch2 app checks the `esp_platform_cpp` GPTimer and I2C wrappers on the
+emulator or a XIAO ESP32-S3 Sense ML kit. Test sources are in [main](main/).
 
-Run from the repository root in the workspace IDF environment:
+## Emulator
+
+Use the workspace ESP-IDF environment with the ESP emulator installed. From the
+repository root, run:
 
 ```sh
 pytest esp_platform_cpp/test_apps/catch2/pytest_platform_console.py -v
+```
+
+By default, this runs the `core` and `faults` suites in the emulator. To run
+only one suite, add `--suite core` or `--suite faults` to the command.
+
+## Hardware
+
+Connect a XIAO ESP32-S3 Sense ML kit with its IMU connected over I2C (SDA GPIO 5,
+SCL GPIO 6). From the repository root, run:
+
+```sh
 pytest esp_platform_cpp/test_apps/catch2/pytest_platform_console.py --run-on target -v
 ```
 
-The emulator defaults to ESP32-S3. Target mode auto-detects the connected port;
-no external sensor or wiring is needed. These tests require an ESP target or
-emulator and do not support host mode. Builds use `build_<target>_core`, with an
-sdkconfig in that build directory and the component's contract handler supplied
-by the test application.
-
-For build-only validation, substitute `esp32p4` for `esp32c6` as needed:
-
-```sh
-idf.py -C esp_platform_cpp/test_apps/catch2 -B build_esp32c6_core \
-  -DIDF_TARGET=esp32c6 -DSDKCONFIG=build_esp32c6_core/sdkconfig \
-  '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.ci.esp32c6' build
-```
+This selects the hardware suite and lets pytest detect the serial port.
+A successful run ends with pytest reporting `passed`.

@@ -16,8 +16,8 @@ esp_tinymlsys/
 └── esp_tensor/    # Tensor views, tensor ownership, numeric domains, kernels
 ```
 
-- [esp_platform_cpp](esp_platform_cpp/README.md) provides native resource ownership,
-  currently for GPTimer.
+- [esp_platform_cpp](esp_platform_cpp/README.md) provides native GPTimer and I2C
+  resource wrappers.
 - [esp_freertos_cpp](esp_freertos_cpp/README.md) provides FreeRTOS wrappers and chrono
   adaptations.
 - [esp_execution](esp_execution/README.md) provides sender/receiver algorithms and

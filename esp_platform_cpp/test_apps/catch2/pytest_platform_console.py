@@ -10,8 +10,10 @@ import pytest
 SUMMARY = re.compile(r"\((\d+) assertions? in (\d+) test cases?\)")
 
 
-def test_platform_console(request, run_on, build_dir, target, tmp_path):
-    selection = "test [gptimer]"
+def test_platform_console(request, run_on, build_dir, target, suite, tmp_path):
+    filters = {"core": "[gptimer],[i2c][device]", "faults": "[faults]",
+               "hardware": "[gptimer],[i2c][hardware]"}
+    selection = "test " + filters[suite]
     if run_on == "target":
         dut = request.getfixturevalue("dut")
         dut.expect_exact("esp-platform>")
@@ -27,6 +29,8 @@ def test_platform_console(request, run_on, build_dir, target, tmp_path):
                    "--elf", str(build / description["app_elf"]), "--inject-on", "esp-platform>",
                    "--inject", selection + "\\n", "--exit-on",
                    "test cases)"]
+        if suite == "core":
+            command.extend(["--i2c-dev", "0:0x42,fill=0,reg=0x00=0xa5"])
         log_path = tmp_path / "esp-emu.log"
         try:
             with log_path.open("w") as log:
@@ -40,4 +44,4 @@ def test_platform_console(request, run_on, build_dir, target, tmp_path):
         assert summary is not None, output[-6000:]
     assertions, cases = map(int, summary.groups())
     assert assertions > 0 and cases > 0
-    logging.info("Platform Catch2 passed: %d cases, %d assertions (%s)", cases, assertions, run_on)
+    logging.info("Platform Catch2 passed: %d cases, %d assertions (%s/%s)", cases, assertions, run_on, suite)
