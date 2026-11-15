@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace esp::execution::enum_flags {
+namespace esp::execution::ext::enum_flags {
 
 // Import the operators with using-declarations in the enum's namespace for ADL.
 template <class Enum>
@@ -22,4 +22,4 @@ template <scoped_enum Enum>
     return static_cast<Enum>(std::to_underlying(left) & std::to_underlying(right));
 }
 
-} // namespace esp::execution::enum_flags
+} // namespace esp::execution::ext::enum_flags

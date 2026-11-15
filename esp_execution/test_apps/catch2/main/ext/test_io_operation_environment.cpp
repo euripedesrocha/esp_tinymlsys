@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/io/operations.hpp"
+#include "esp_execution/ext/io/operations.hpp"
 #include "esp_execution/let_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
@@ -69,7 +69,7 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
         unsigned values = 0;
 
         WHEN("an exact read is started directly") {
-            auto sender = ex::io::async_read(object, bytes);
+            auto sender = ex::ext::io::async_read(object, bytes);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -86,7 +86,7 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
         }
 
         WHEN("an exact write is started directly") {
-            auto sender = ex::io::async_write(object, bytes);
+            auto sender = ex::ext::io::async_write(object, bytes);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -103,7 +103,7 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
         }
 
         WHEN("an exact read follows a buffer sender") {
-            auto sender = ex::just(std::span{bytes}) | ex::io::async_read(object);
+            auto sender = ex::just(std::span{bytes}) | ex::ext::io::async_read(object);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -120,7 +120,7 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
         }
 
         WHEN("a composed query is started directly") {
-            auto sender = ex::io::async_query(object, bytes, bytes);
+            auto sender = ex::ext::io::async_query(object, bytes, bytes);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -138,7 +138,7 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
 
         WHEN("a composed query follows a command and response sender") {
             auto sender =
-                ex::just(std::span{bytes}, std::span{bytes}) | ex::io::async_query(object);
+                ex::just(std::span{bytes}, std::span{bytes}) | ex::ext::io::async_query(object);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -155,8 +155,8 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
         }
 
         WHEN("an exact write follows an exact read") {
-            auto sender = ex::io::async_read(object, bytes) | ex::let_value([&object, &bytes] {
-                              return ex::io::async_write(object, bytes);
+            auto sender = ex::ext::io::async_read(object, bytes) | ex::let_value([&object, &bytes] {
+                              return ex::ext::io::async_write(object, bytes);
                           });
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
@@ -174,7 +174,8 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
         }
 
         WHEN("an exact read follows a predecessor requiring the same environment") {
-            auto sender = gated_sender{ex::just(std::span{bytes})} | ex::io::async_read(object);
+            auto sender =
+                gated_sender{ex::just(std::span{bytes})} | ex::ext::io::async_read(object);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -199,7 +200,7 @@ SCENARIO("Native queries propagate the receiver environment", "[io][environment]
         unsigned values = 0;
 
         WHEN("a native query is connected and started directly") {
-            auto sender = ex::io::async_query(object, bytes, bytes);
+            auto sender = ex::ext::io::async_query(object, bytes, bytes);
             CHECK(object.factories == 0);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             CHECK(object.factories == 0);
@@ -217,7 +218,8 @@ SCENARIO("Native queries propagate the receiver environment", "[io][environment]
         }
 
         WHEN("a native query follows an explicit command and response sender") {
-            auto sender = ex::io::async_query(ex::just(std::span{bytes}, std::span{bytes}), object);
+            auto sender =
+                ex::ext::io::async_query(ex::just(std::span{bytes}, std::span{bytes}), object);
             CHECK(object.factories == 0);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             CHECK(object.factories == 0);
@@ -236,7 +238,7 @@ SCENARIO("Native queries propagate the receiver environment", "[io][environment]
 
         WHEN("a native query follows a command and response sender using the pipe form") {
             auto sender =
-                ex::just(std::span{bytes}, std::span{bytes}) | ex::io::async_query(object);
+                ex::just(std::span{bytes}, std::span{bytes}) | ex::ext::io::async_query(object);
             CHECK(object.factories == 0);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             CHECK(object.factories == 0);
@@ -255,7 +257,7 @@ SCENARIO("Native queries propagate the receiver environment", "[io][environment]
 
         WHEN("a native query follows a predecessor requiring the same environment") {
             auto sender = gated_sender{ex::just(std::span{bytes}, std::span{bytes})} |
-                          ex::io::async_query(object);
+                          ex::ext::io::async_query(object);
             CHECK(object.factories == 0);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             CHECK(object.factories == 0);

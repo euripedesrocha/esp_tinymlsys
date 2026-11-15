@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
+#include "esp_execution/ext/repeat.hpp"
 #include <chrono>
 #include <contracts>
 #include <cstdint>
@@ -73,7 +74,7 @@ extern "C" void app_main() {
                                         static_cast<unsigned long>(turn), pcTaskGetName(nullptr));
                            });
                 }) |
-                execution::repeat() | execution::upon_error(describe_error{}) |
+                execution::ext::repeat() | execution::upon_error(describe_error{}) |
                 execution::upon_stopped([]() noexcept { return "Task context stopped"; });
 
     // wait owns the connected operation while app_main blocks.

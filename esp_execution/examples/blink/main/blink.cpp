@@ -12,7 +12,7 @@
 #include "esp_execution/connect.hpp"
 #include "esp_execution/just.hpp"
 #include "esp_execution/operation_state.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/then.hpp"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -88,7 +88,7 @@ extern "C" void app_main(void) {
                     level = next_level;
                     ESP_LOGI(tag, "RGB LED is %s", level ? "on" : "off");
                 }) |
-                execution::repeat();
+                execution::ext::repeat();
     auto operation = execution::connect(work, terminal_receiver{});
     execution::start(operation);
 }

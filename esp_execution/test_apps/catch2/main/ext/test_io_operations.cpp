@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "esp_execution.hpp"
-#include "esp_execution/io/operations.hpp"
+#include "esp_execution/ext/io/operations.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
 #include <system_error>
@@ -367,7 +367,7 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
         query_only_endpoint endpoint{state};
 
         WHEN("a query is created directly, connected, and started") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -391,7 +391,7 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
         native_query_endpoint endpoint{{state}};
 
         WHEN("a query is created directly, connected, and started") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -415,8 +415,8 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
         native_query_endpoint endpoint{{state}};
 
         WHEN("a query follows an explicit command and response sender, connected, and started") {
-            auto sender =
-                ex::io::async_query(ex::just(std::span{command}, std::span{response}), endpoint);
+            auto sender = ex::ext::io::async_query(
+                ex::just(std::span{command}, std::span{response}), endpoint);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -441,8 +441,8 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
 
         WHEN("a query follows command and response buffers through the pipe form, connected, and "
              "started") {
-            auto sender =
-                ex::just(std::span{command}, std::span{response}) | ex::io::async_query(endpoint);
+            auto sender = ex::just(std::span{command}, std::span{response}) |
+                          ex::ext::io::async_query(endpoint);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -466,7 +466,7 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
         state.deferred = true;
 
         WHEN("a query is created directly, connected, and started") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -494,7 +494,7 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
         state.deferred = true;
 
         WHEN("a query is created directly, connected, and started") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -522,8 +522,8 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
         state.deferred = true;
 
         WHEN("a query follows an explicit command and response sender, connected, and started") {
-            auto sender =
-                ex::io::async_query(ex::just(std::span{command}, std::span{response}), endpoint);
+            auto sender = ex::ext::io::async_query(
+                ex::just(std::span{command}, std::span{response}), endpoint);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -552,8 +552,8 @@ SCENARIO("Native queries are lazy and take precedence over separate transfers",
 
         WHEN("a query follows command and response buffers through the pipe form, connected, and "
              "started") {
-            auto sender =
-                ex::just(std::span{command}, std::span{response}) | ex::io::async_query(endpoint);
+            auto sender = ex::just(std::span{command}, std::span{response}) |
+                          ex::ext::io::async_query(endpoint);
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             CHECK((state.factories == 0 && state.connections == 0 && state.submissions == 0));
@@ -588,7 +588,7 @@ SCENARIO("Native query errors and stopped completions do not trigger fallback",
         state.factory_throws = true;
 
         WHEN("the composed sender is started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
 
@@ -608,7 +608,7 @@ SCENARIO("Native query errors and stopped completions do not trigger fallback",
         state.connect_throws = true;
 
         WHEN("the composed sender is started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
 
@@ -626,7 +626,7 @@ SCENARIO("Native query errors and stopped completions do not trigger fallback",
 
     GIVEN("a native query returning an immediate typed error") {
         WHEN("the composed sender is started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
 
@@ -646,7 +646,7 @@ SCENARIO("Native query errors and stopped completions do not trigger fallback",
         state.deferred = true;
 
         WHEN("the composed sender is started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
             CHECK((output.errors == 0 && output.values == 0 && output.stopped == 0));
@@ -669,7 +669,7 @@ SCENARIO("Native query errors and stopped completions do not trigger fallback",
         state.stopped = true;
 
         WHEN("the composed sender is started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
 
@@ -687,7 +687,7 @@ SCENARIO("Native query errors and stopped completions do not trigger fallback",
 
     GIVEN("a predecessor that completes stopped") {
         WHEN("the composed sender is started") {
-            auto sender = ex::just_stopped() | ex::io::async_query(endpoint);
+            auto sender = ex::just_stopped() | ex::ext::io::async_query(endpoint);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
 
@@ -712,7 +712,7 @@ SCENARIO("Native queries forward a deferred stopped completion", "[io][operation
 
     GIVEN("a pending native query that will complete stopped") {
         WHEN("the query starts and its native completion arrives") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), query_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
@@ -737,7 +737,7 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
 
     GIVEN("an endpoint acknowledging at most two bytes per primitive") {
         WHEN("a query writes three bytes and reads five bytes") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -757,7 +757,7 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
         state.deferred = true;
 
         WHEN("each pending primitive completes in turn") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             REQUIRE(state.pending != nullptr);
@@ -781,7 +781,7 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
         state.write_error = true;
 
         WHEN("the query starts") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -800,7 +800,7 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
         state.read_error = true;
 
         WHEN("the query starts") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -819,7 +819,7 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
         state.stop_write = true;
 
         WHEN("the query starts") {
-            auto sender = ex::io::async_query(endpoint, command, response);
+            auto sender = ex::ext::io::async_query(endpoint, command, response);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -839,9 +839,10 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
         const auto next = std::span{command}.subspan(1, 1);
 
         WHEN("the query is composed with the following write through let_value") {
-            auto sender =
-                ex::io::async_query(endpoint, first, std::span{response}.first(1)) |
-                ex::let_value([&endpoint, next] { return ex::io::async_write(endpoint, next); });
+            auto sender = ex::ext::io::async_query(endpoint, first, std::span{response}.first(1)) |
+                          ex::let_value([&endpoint, next] {
+                              return ex::ext::io::async_write(endpoint, next);
+                          });
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -855,7 +856,7 @@ SCENARIO("Composed queries preserve transfer order and terminal results", "[io][
 
     GIVEN("empty command and response buffers") {
         WHEN("the query starts") {
-            auto sender = ex::io::async_query(endpoint, {}, {});
+            auto sender = ex::ext::io::async_query(endpoint, {}, {});
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -880,9 +881,10 @@ SCENARIO("Exact transfers support directional endpoints", "[io][operations]") {
         async_input input{endpoint};
 
         WHEN("an exact read is followed by another exact read") {
-            auto sender = ex::io::async_read(input, response) | ex::let_value([&input, &response] {
-                              return ex::io::async_read(input, std::span{response}.first(1));
-                          });
+            auto sender =
+                ex::ext::io::async_read(input, response) | ex::let_value([&input, &response] {
+                    return ex::ext::io::async_read(input, std::span{response}.first(1));
+                });
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -897,7 +899,7 @@ SCENARIO("Exact transfers support directional endpoints", "[io][operations]") {
         async_output writable{endpoint};
 
         WHEN("an exact write is started") {
-            auto sender = ex::io::async_write(writable, command);
+            auto sender = ex::ext::io::async_write(writable, command);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -920,7 +922,7 @@ SCENARIO("Exact I/O retains its pending child until native completion", "[io][op
         state.deferred = true;
 
         WHEN("the first and second native completions arrive") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             REQUIRE(state.pending != nullptr);
@@ -942,7 +944,7 @@ SCENARIO("Exact I/O retains its pending child until native completion", "[io][op
         state.deferred = true;
 
         WHEN("the first and second native completions arrive") {
-            auto sender = ex::io::async_write(endpoint, command);
+            auto sender = ex::ext::io::async_write(endpoint, command);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             REQUIRE(state.pending != nullptr);
@@ -964,7 +966,7 @@ SCENARIO("Exact I/O retains its pending child until native completion", "[io][op
         state.deferred = true;
 
         WHEN("the first and second native completions arrive") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             REQUIRE(state.pending != nullptr);
@@ -993,7 +995,7 @@ SCENARIO("Exact reads handle predecessors and transfer boundaries", "[io][operat
         state.stop_read = true;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1006,7 +1008,7 @@ SCENARIO("Exact reads handle predecessors and transfer boundaries", "[io][operat
 
     GIVEN("a predecessor carrying the destination buffer") {
         WHEN("the predecessor is piped into an exact read") {
-            auto sender = ex::just(std::span{buffer}) | ex::io::async_read(endpoint);
+            auto sender = ex::just(std::span{buffer}) | ex::ext::io::async_read(endpoint);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1019,7 +1021,7 @@ SCENARIO("Exact reads handle predecessors and transfer boundaries", "[io][operat
 
     GIVEN("an empty destination buffer") {
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(endpoint, {});
+            auto sender = ex::ext::io::async_read(endpoint, {});
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1051,7 +1053,7 @@ SCENARIO("Exact I/O rejects invalid acknowledged counts", "[io][operations]") {
         object.count = 0;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(object, buffer);
+            auto sender = ex::ext::io::async_read(object, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1067,7 +1069,7 @@ SCENARIO("Exact I/O rejects invalid acknowledged counts", "[io][operations]") {
         object.count = 4;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(object, buffer);
+            auto sender = ex::ext::io::async_read(object, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1083,7 +1085,7 @@ SCENARIO("Exact I/O rejects invalid acknowledged counts", "[io][operations]") {
         object.count = 0;
 
         WHEN("an exact write starts") {
-            auto sender = ex::io::async_write(object, buffer);
+            auto sender = ex::ext::io::async_write(object, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1099,7 +1101,7 @@ SCENARIO("Exact I/O rejects invalid acknowledged counts", "[io][operations]") {
         object.count = 4;
 
         WHEN("an exact write starts") {
-            auto sender = ex::io::async_write(object, buffer);
+            auto sender = ex::ext::io::async_write(object, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1118,8 +1120,8 @@ SCENARIO("Exact I/O derives typed results from primitive completion signatures",
     choice_endpoint endpoint{outcome::success};
     std::array<std::byte, 2> buffer{};
     typed_output output;
-    STATIC_REQUIRE(ex::io::readable<choice_endpoint>);
-    using exact_read = decltype(ex::io::async_read(endpoint, buffer));
+    STATIC_REQUIRE(ex::ext::io::readable<choice_endpoint>);
+    using exact_read = decltype(ex::ext::io::async_read(endpoint, buffer));
     STATIC_REQUIRE(
         std::same_as<ex::completion_signatures_of_t<exact_read>,
                      ex::completion_signatures<
@@ -1131,7 +1133,7 @@ SCENARIO("Exact I/O derives typed results from primitive completion signatures",
         endpoint.completion = outcome::success;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), typed_receiver{&output});
             ex::start(operation);
 
@@ -1147,7 +1149,7 @@ SCENARIO("Exact I/O derives typed results from primitive completion signatures",
         endpoint.completion = outcome::native_condition;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), typed_receiver{&output});
             ex::start(operation);
 
@@ -1163,7 +1165,7 @@ SCENARIO("Exact I/O derives typed results from primitive completion signatures",
         endpoint.completion = outcome::move_only_condition;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), typed_receiver{&output});
             ex::start(operation);
 
@@ -1180,7 +1182,7 @@ SCENARIO("Exact I/O derives typed results from primitive completion signatures",
         endpoint.completion = outcome::upstream_error;
 
         WHEN("an exact read starts") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), typed_receiver{&output});
             ex::start(operation);
 
@@ -1214,8 +1216,8 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         void set_stopped() && noexcept { FAIL_CHECK("Unexpected stopped completion"); }
     };
     using unownable_endpoint = borrowed_error_endpoint<move_only_error>;
-    using unownable_read =
-        decltype(ex::io::async_read(std::declval<unownable_endpoint&>(), std::span<std::byte>{}));
+    using unownable_read = decltype(ex::ext::io::async_read(std::declval<unownable_endpoint&>(),
+                                                            std::span<std::byte>{}));
     STATIC_REQUIRE(!ex::sender_in<unownable_read>);
 
     GIVEN("a immediate read that acknowledges one byte at a time") {
@@ -1223,7 +1225,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = false;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1247,7 +1249,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = true;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1277,7 +1279,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = false;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1301,7 +1303,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = true;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1331,7 +1333,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = false;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1355,7 +1357,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = true;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1385,7 +1387,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = false;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1409,7 +1411,7 @@ SCENARIO("Exact transfers own reference-valued errors", "[io][operations]") {
         endpoint.deferred = true;
 
         WHEN("the exact transfer finishes and the endpoint clears its error storage") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             STATIC_REQUIRE(
                 std::same_as<
                     ex::completion_signatures_of_t<decltype(sender)>,
@@ -1468,7 +1470,7 @@ SCENARIO("Exact transfers handle exceptions while owning borrowed errors", "[io]
                                                        .fail = true};
 
         WHEN("an exact read receives the borrowed error") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), error_receiver{&output});
             ex::start(operation);
 
@@ -1486,7 +1488,7 @@ SCENARIO("Exact transfers handle exceptions while owning borrowed errors", "[io]
                                                        .fail = true};
 
         WHEN("an exact read receives the borrowed error") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), error_receiver{&output});
             ex::start(operation);
 
@@ -1512,7 +1514,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = false;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1531,7 +1533,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = false;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1551,7 +1553,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = false;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1570,7 +1572,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = true;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
@@ -1592,7 +1594,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = true;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
@@ -1615,7 +1617,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = true;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
@@ -1637,7 +1639,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = false;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1656,7 +1658,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = false;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1676,7 +1678,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = false;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
 
@@ -1695,7 +1697,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = true;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
@@ -1717,7 +1719,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = true;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
@@ -1740,7 +1742,7 @@ SCENARIO("Exact I/O rejects conditions regardless of acknowledged count", "[io][
         state.deferred = true;
 
         WHEN("the exact transfer completes") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), sequence_receiver{&output});
             ex::start(operation);
             CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));

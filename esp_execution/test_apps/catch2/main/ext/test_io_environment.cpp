@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/io/primitives.hpp"
+#include "esp_execution/ext/io/primitives.hpp"
 #include "esp_execution/let_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
@@ -67,7 +67,7 @@ SCENARIO("I/O primitives obtain their required environment from the receiver",
         unsigned values = 0;
 
         WHEN("a read is connected and started using the direct form") {
-            auto sender = ex::io::async_read_some(object, bytes);
+            auto sender = ex::ext::io::async_read_some(object, bytes);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -80,7 +80,7 @@ SCENARIO("I/O primitives obtain their required environment from the receiver",
         }
 
         WHEN("a write is connected and started using the direct form") {
-            auto sender = ex::io::async_write_some(object, bytes);
+            auto sender = ex::ext::io::async_write_some(object, bytes);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -93,7 +93,7 @@ SCENARIO("I/O primitives obtain their required environment from the receiver",
         }
 
         WHEN("a read follows a buffer sender using the explicit predecessor form") {
-            auto sender = ex::io::async_read_some(ex::just(std::span{bytes}), object);
+            auto sender = ex::ext::io::async_read_some(ex::just(std::span{bytes}), object);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -106,7 +106,7 @@ SCENARIO("I/O primitives obtain their required environment from the receiver",
         }
 
         WHEN("a write follows a buffer sender using the pipe form") {
-            auto sender = ex::just(std::span{bytes}) | ex::io::async_write_some(object);
+            auto sender = ex::just(std::span{bytes}) | ex::ext::io::async_write_some(object);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 
@@ -119,7 +119,7 @@ SCENARIO("I/O primitives obtain their required environment from the receiver",
         }
 
         WHEN("a read follows a predecessor that also requires the I/O environment") {
-            auto sender = buffer_source{bytes} | ex::io::async_read_some(object);
+            auto sender = buffer_source{bytes} | ex::ext::io::async_read_some(object);
             auto operation = ex::connect(std::move(sender), receiver{&values});
             ex::start(operation);
 

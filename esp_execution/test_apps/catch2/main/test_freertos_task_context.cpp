@@ -16,7 +16,7 @@
 #include <freertos/task.h>
 
 #include "esp_execution.hpp"
-#include "esp_execution/enum_flags.hpp"
+#include "esp_execution/ext/enum_flags.hpp"
 #include "esp_execution/freertos/task_context.hpp"
 #include "esp_freertos_cpp/event_group.hpp"
 #include "esp_freertos_cpp/semaphore.hpp"
@@ -47,7 +47,7 @@ enum class phase : EventBits_t {
     done = 1 << 3,
 };
 
-using execution::enum_flags::operator&;
+using execution::ext::enum_flags::operator&;
 
 bool wait_for_flags(event_group& progress, phase flags) {
     return progress.wait_all_for(std::to_underlying(flags), 5s, clear_on_exit::preserve)

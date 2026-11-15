@@ -6,10 +6,10 @@
 #include <system_error>
 #include <type_traits>
 
-#include "esp_execution/repeat.hpp"
-#include "esp_execution/io/primitives.hpp"
+#include "esp_execution/ext/repeat.hpp"
+#include "esp_execution/ext/io/primitives.hpp"
 
-namespace esp::execution::io {
+namespace esp::execution::ext::io {
 
 namespace detail {
 
@@ -185,7 +185,7 @@ template <class IO, class Buffer> class exact_sender {
             operation* parent;
             bool operator()() const noexcept { return parent->buffer_.empty(); }
         };
-        using repeated_type = decltype(execution::repeat_until(step{}, finished{}));
+        using repeated_type = decltype(execution::ext::repeat_until(step{}, finished{}));
         using child_type =
             decltype(execution::connect(std::declval<repeated_type>(), terminal_receiver{}));
         // The repeat factory only moves the step and predicate into its sender.
@@ -210,7 +210,7 @@ template <class IO, class Buffer> class exact_sender {
                 return;
             }
             auto make_child = [this]() noexcept(connect_nothrow) {
-                return execution::connect(execution::repeat_until(step{this}, finished{this}),
+                return execution::connect(execution::ext::repeat_until(step{this}, finished{this}),
                                           terminal_receiver{this});
             };
             child_type* child;
@@ -320,4 +320,4 @@ struct async_query_t {
 };
 inline constexpr async_query_t async_query{};
 
-} // namespace esp::execution::io
+} // namespace esp::execution::ext::io

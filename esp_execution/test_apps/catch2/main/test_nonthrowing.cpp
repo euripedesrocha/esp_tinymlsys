@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "esp_execution/just.hpp"
 #include "esp_execution/let_value.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/starts_on.hpp"
 #include "esp_execution/then.hpp"
 #include "esp_execution/upon_error.hpp"
@@ -78,7 +78,7 @@ TEST_CASE("nonthrowing repetition executes with exception support disabled",
         void set_value() && noexcept { ++*completions; }
     };
     int iterations = 0, completions = 0;
-    auto work = ex::repeat_n(ex::just() | ex::then([&]() noexcept { ++iterations; }), 3);
+    auto work = ex::ext::repeat_n(ex::just() | ex::then([&]() noexcept { ++iterations; }), 3);
     STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(work)>,
                                 ex::completion_signatures<ex::set_value_t()>>);
     STATIC_REQUIRE(noexcept(ex::connect(std::move(work), receiver{})));
@@ -105,7 +105,7 @@ TEST_CASE("nonthrowing dependent operations preserve reference environments",
     int completions = 0;
     auto source = ex::just() |
                   ex::let_value([]() noexcept { return ex::just() | ex::then([]() noexcept {}); });
-    auto work = ex::repeat_n(std::move(source), 2);
+    auto work = ex::ext::repeat_n(std::move(source), 2);
     STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(work), const environment&>,
                                 ex::completion_signatures<ex::set_value_t()>>);
     STATIC_REQUIRE(noexcept(ex::connect(std::move(work), receiver{})));

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
+#include "esp_execution/ext/repeat.hpp"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -15,7 +16,7 @@
 #include "esp_execution.hpp"
 #include "esp_execution/freertos/task_context.hpp"
 #include "esp_freertos_cpp_test/support.hpp"
-#include "esp_execution/enum_flags.hpp"
+#include "esp_execution/ext/enum_flags.hpp"
 #include "esp_freertos_cpp/event_group.hpp"
 #include "esp_execution/idf/gptimer_context.hpp"
 
@@ -180,7 +181,7 @@ TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
                                ++processed;
                            });
             }) |
-            execution::repeat_n(64);
+            execution::ext::repeat_n(64);
         auto operation = execution::connect(work, receiver{completion});
         execution::start(operation);
         wait_for_completion(done);

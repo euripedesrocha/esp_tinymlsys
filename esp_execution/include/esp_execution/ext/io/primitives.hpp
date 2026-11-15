@@ -10,7 +10,7 @@
 #include "esp_execution/just.hpp"
 #include "esp_execution/let_value.hpp"
 
-namespace esp::execution::io {
+namespace esp::execution::ext::io {
 namespace detail {
 
 template <class IO>
@@ -97,4 +97,4 @@ concept writable = requires(IO& object, std::span<const std::byte> buffer) {
 template <class IO, class Env = empty_env>
 concept read_write = readable<IO, Env> && writable<IO, Env>;
 
-} // namespace esp::execution::io
+} // namespace esp::execution::ext::io

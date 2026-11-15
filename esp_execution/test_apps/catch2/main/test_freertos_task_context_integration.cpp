@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
+#include "esp_execution/ext/repeat.hpp"
 #include <atomic>
 #include <exception>
 #include <tuple>
@@ -133,7 +134,7 @@ TEST_CASE("repeat and its terminal error handler stay on the FreeRTOS context ta
                              .iterations_before_terminal = value_iterations,
                              .terminal = esp_execution_test::terminate_as::error};
                      });
-    auto work = std::move(iteration) | execution::repeat() |
+    auto work = std::move(iteration) | execution::ext::repeat() |
                 execution::continues_on(context.get_scheduler()) |
                 execution::upon_error(repeat_error_handler{&handled_error, &handler_task});
     auto operation = execution::connect(std::move(work), recording_receiver{&completion});

@@ -3,7 +3,7 @@
 
 #include "esp_execution/just.hpp"
 #include "esp_execution/let_value.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/scheduler.hpp"
 #include "esp_execution/then.hpp"
 #include "esp_execution/upon_error.hpp"
@@ -235,7 +235,7 @@ TEST_CASE("adaptors preserve unaffected scheduler attributes and hide dependent 
     const auto recovered_stop = source | execution::upon_stopped([]() noexcept {});
     const auto dependent =
         source | execution::let_value([]() noexcept { return execution::just(); });
-    const auto repeated = source | execution::repeat_n(0);
+    const auto repeated = source | execution::ext::repeat_n(0);
 
     REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(
                 execution::get_env(transformed)) == attributes.value_resource);
@@ -270,7 +270,7 @@ TEST_CASE("adaptors hide success attributes when the completion resource can cha
     const auto recovered_stop = source | execution::upon_stopped([]() noexcept {});
     const auto dependent =
         source | execution::let_value([]() noexcept { return execution::just(); });
-    const auto repeated = source | execution::repeat_n(0);
+    const auto repeated = source | execution::ext::repeat_n(0);
     STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::env_of_t<decltype(recovered_error)>,
                                                   execution::set_value_t>);
     STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::env_of_t<decltype(recovered_stop)>,

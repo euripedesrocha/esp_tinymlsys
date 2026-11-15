@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/io/primitives.hpp"
+#include "esp_execution/ext/io/primitives.hpp"
 #include "esp_execution/just.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
@@ -145,9 +145,9 @@ TEST_CASE("I/O primitives are lazy in all call forms", "[io][primitives]") {
         CHECK((buffer[0] == std::byte{7} && buffer[1] == std::byte{7} &&
                buffer[2] == std::byte{0xff}));
     };
-    read([&ep, &buffer] { return ex::io::async_read_some(ep, buffer); });
-    read([&ep, &buffer] { return ex::io::async_read_some(ex::just(std::span{buffer}), ep); });
-    read([&ep, &buffer] { return ex::just(std::span{buffer}) | ex::io::async_read_some(ep); });
+    read([&ep, &buffer] { return ex::ext::io::async_read_some(ep, buffer); });
+    read([&ep, &buffer] { return ex::ext::io::async_read_some(ex::just(std::span{buffer}), ep); });
+    read([&ep, &buffer] { return ex::just(std::span{buffer}) | ex::ext::io::async_read_some(ep); });
     auto write = [&ep, &command](auto make_source) {
         ep = {};
         auto source = make_source();
@@ -162,9 +162,13 @@ TEST_CASE("I/O primitives are lazy in all call forms", "[io][primitives]") {
         CHECK((ep.output[0] == command[0] && ep.output[1] == command[1] &&
                ep.output[2] == std::byte{}));
     };
-    write([&ep, &command] { return ex::io::async_write_some(ep, command); });
-    write([&ep, &command] { return ex::io::async_write_some(ex::just(std::span{command}), ep); });
-    write([&ep, &command] { return ex::just(std::span{command}) | ex::io::async_write_some(ep); });
+    write([&ep, &command] { return ex::ext::io::async_write_some(ep, command); });
+    write([&ep, &command] {
+        return ex::ext::io::async_write_some(ex::just(std::span{command}), ep);
+    });
+    write([&ep, &command] {
+        return ex::just(std::span{command}) | ex::ext::io::async_write_some(ep);
+    });
 }
 TEST_CASE("I/O primitives forward errors and cancellation", "[io][primitives]") {
     endpoint ep;
@@ -179,34 +183,34 @@ TEST_CASE("I/O primitives forward errors and cancellation", "[io][primitives]") 
         ep = {};
         ep.factory_throws = !connect_throws;
         ep.connect_throws = connect_throws;
-        const auto read = finish(ex::just(std::span{buffer}) | ex::io::async_read_some(ep));
+        const auto read = finish(ex::just(std::span{buffer}) | ex::ext::io::async_read_some(ep));
         CHECK(
             (read.errors == 1 && read.exception == (connect_throws ? 43 : 42) && read.values == 0));
-        const auto write = finish(ex::io::async_write_some(ex::just(std::span{buffer}), ep));
+        const auto write = finish(ex::ext::io::async_write_some(ex::just(std::span{buffer}), ep));
         CHECK((write.errors == 1 && write.exception == (connect_throws ? 43 : 42) &&
                write.values == 0));
         CHECK((ep.reads == 0 && ep.writes == 0));
     }
     ep = {};
     ep.factory_throws = true;
-    const auto direct_read = finish(ex::io::async_read_some(ep, buffer));
-    const auto direct_write = finish(ex::io::async_write_some(ep, buffer));
+    const auto direct_read = finish(ex::ext::io::async_read_some(ep, buffer));
+    const auto direct_write = finish(ex::ext::io::async_write_some(ep, buffer));
     CHECK((direct_read.errors == 1 && direct_read.exception == 42));
     CHECK((direct_write.errors == 1 && direct_write.exception == 42));
     ep = {};
     ep.io_error = true;
     const auto error = std::make_error_code(std::errc::io_error);
-    const auto read = finish(ex::io::async_read_some(ep, buffer));
-    const auto write = finish(ex::just(std::span{buffer}) | ex::io::async_write_some(ep));
+    const auto read = finish(ex::ext::io::async_read_some(ep, buffer));
+    const auto write = finish(ex::just(std::span{buffer}) | ex::ext::io::async_write_some(ep));
     CHECK((read.values == 1 && read.errors == 0 && read.error == error && read.count == 0));
     CHECK((write.values == 1 && write.errors == 0 && write.error == error && write.count == 0));
     ep = {};
-    const auto upstream_error = finish(ex::just_error(error) | ex::io::async_read_some(ep));
-    const auto upstream_stopped = finish(ex::just_stopped() | ex::io::async_write_some(ep));
+    const auto upstream_error = finish(ex::just_error(error) | ex::ext::io::async_read_some(ep));
+    const auto upstream_stopped = finish(ex::just_stopped() | ex::ext::io::async_write_some(ep));
     CHECK((upstream_error.errors == 1 && upstream_error.error == error));
     CHECK((upstream_stopped.stopped == 1 && ep.factories == 0));
     ep.stopped = true;
-    CHECK(finish(ex::io::async_read_some(ep, buffer)).stopped == 1);
+    CHECK(finish(ex::ext::io::async_read_some(ep, buffer)).stopped == 1);
     CHECK((ep.factories == 1 && ep.reads == 0));
 }
 TEST_CASE("I/O primitives retain pending operation state", "[io][primitives]") {
@@ -214,7 +218,7 @@ TEST_CASE("I/O primitives retain pending operation state", "[io][primitives]") {
     ep.deferred = true;
     std::array<std::byte, 3> buffer{};
     result output;
-    auto source = ex::just(std::span{buffer}) | ex::io::async_read_some(ep);
+    auto source = ex::just(std::span{buffer}) | ex::ext::io::async_read_some(ep);
     using signatures = ex::completion_signatures_of_t<decltype(source)>;
     STATIC_REQUIRE(
         std::same_as<signatures, ex::completion_signatures<
@@ -238,7 +242,7 @@ SCENARIO("I/O conditions preserve acknowledged bytes", "[io][primitives]") {
     result output;
 
     GIVEN("an immediately completing read that reports an I/O condition") {
-        auto operation = ex::connect(ex::io::async_read_some(ep, buffer), receiver{&output});
+        auto operation = ex::connect(ex::ext::io::async_read_some(ep, buffer), receiver{&output});
 
         WHEN("the endpoint acknowledges no bytes") {
             ep.error_count = 0;
@@ -279,7 +283,7 @@ SCENARIO("I/O conditions preserve acknowledged bytes", "[io][primitives]") {
 
     GIVEN("a deferred read that reports an I/O condition") {
         ep.deferred = true;
-        auto operation = ex::connect(ex::io::async_read_some(ep, buffer), receiver{&output});
+        auto operation = ex::connect(ex::ext::io::async_read_some(ep, buffer), receiver{&output});
 
         WHEN("the endpoint acknowledges no bytes") {
             ep.error_count = 0;
@@ -328,7 +332,7 @@ SCENARIO("I/O conditions preserve acknowledged bytes", "[io][primitives]") {
     }
 
     GIVEN("an immediately completing write that reports an I/O condition") {
-        auto operation = ex::connect(ex::io::async_write_some(ep, command), receiver{&output});
+        auto operation = ex::connect(ex::ext::io::async_write_some(ep, command), receiver{&output});
 
         WHEN("the endpoint acknowledges no bytes") {
             ep.error_count = 0;
@@ -370,7 +374,7 @@ SCENARIO("I/O conditions preserve acknowledged bytes", "[io][primitives]") {
 
     GIVEN("a deferred write that reports an I/O condition") {
         ep.deferred = true;
-        auto operation = ex::connect(ex::io::async_write_some(ep, command), receiver{&output});
+        auto operation = ex::connect(ex::ext::io::async_write_some(ep, command), receiver{&output});
 
         WHEN("the endpoint acknowledges no bytes") {
             ep.error_count = 0;

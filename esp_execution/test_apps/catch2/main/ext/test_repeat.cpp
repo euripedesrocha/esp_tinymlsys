@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "esp_execution/just.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/upon_error.hpp"
 #include "esp_execution/upon_stopped.hpp"
 
@@ -101,7 +101,7 @@ struct invalid_reference_sender : reference_test_sender {
 
 template <class Sender, class Receiver>
 concept can_connect_reference = requires(Sender& source, Receiver&& receiver) {
-    execution::connect(execution::detail::repeat::sender_reference{source},
+    execution::connect(execution::ext::detail::repeat::sender_reference{source},
                        std::forward<Receiver>(receiver));
 };
 
@@ -214,7 +214,7 @@ struct error_destroying_receiver : destroying_receiver {
 
 template <class Sender>
 concept can_repeat = requires(Sender&& sender) {
-    requires execution::sender_in<decltype(execution::repeat(std::forward<Sender>(sender)))>;
+    requires execution::sender_in<decltype(execution::ext::repeat(std::forward<Sender>(sender)))>;
 };
 
 template <class Sender, class Receiver>
@@ -230,9 +230,9 @@ concept can_store_error =
 
 TEST_CASE("repeat's sender reference preserves signatures environment and noexcept",
           "[repeat][reference]") {
-    using reference = execution::detail::repeat::sender_reference<reference_test_sender>;
+    using reference = execution::ext::detail::repeat::sender_reference<reference_test_sender>;
     using throwing_reference =
-        execution::detail::repeat::sender_reference<potentially_throwing_reference_sender>;
+        execution::ext::detail::repeat::sender_reference<potentially_throwing_reference_sender>;
     STATIC_REQUIRE(std::copyable<reference>);
     STATIC_REQUIRE(execution::sender<reference&>);
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<reference>,
@@ -240,9 +240,10 @@ TEST_CASE("repeat's sender reference preserves signatures environment and noexce
     STATIC_REQUIRE(std::same_as<execution::env_of_t<reference>, const reference_test_env&>);
     STATIC_REQUIRE(std::constructible_from<reference, reference_test_sender&>);
     STATIC_REQUIRE_FALSE(std::constructible_from<reference, reference_test_sender&&>);
-    STATIC_REQUIRE_FALSE(std::constructible_from<
-                         execution::detail::repeat::sender_reference<const reference_test_sender>,
-                         const reference_test_sender&&>);
+    STATIC_REQUIRE_FALSE(
+        std::constructible_from<
+            execution::ext::detail::repeat::sender_reference<const reference_test_sender>,
+            const reference_test_sender&&>);
     STATIC_REQUIRE(noexcept(execution::connect(std::declval<reference>(), result_receiver{})));
     STATIC_REQUIRE_FALSE(
         noexcept(execution::connect(std::declval<throwing_reference>(), result_receiver{})));
@@ -269,8 +270,8 @@ TEST_CASE("repeat assembles without predecessor signatures in empty_env", "[repe
     int starts = 0;
     auto source = iteration_sender{
         .iterations_started = &starts, .iterations_before_terminal = 3, .terminal = terminal};
-    auto work =
-        execution::repeat(environment_only_sender<decltype(source), reference_test_env>{source});
+    auto work = execution::ext::repeat(
+        environment_only_sender<decltype(source), reference_test_env>{source});
     using sender = decltype(work);
     STATIC_REQUIRE_FALSE(execution::sender_in<sender>);
     STATIC_REQUIRE(execution::sender_in<sender, reference_test_env>);
@@ -306,7 +307,7 @@ TEST_CASE("repeat reconnects a move-only predecessor until its terminal completi
                                                   .iterations_before_terminal = 3,
                                                   .terminal = terminal,
                                                   .lifetime = &lifetime}} |
-                execution::repeat();
+                execution::ext::repeat();
     STATIC_REQUIRE_FALSE(std::copy_constructible<decltype(work)>);
     {
         auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
@@ -329,16 +330,16 @@ TEST_CASE("repeat reconnects a move-only predecessor until its terminal completi
 TEST_CASE("repeat exposes only error and stopped completions", "[repeat][signatures]") {
     int starts = 0;
     using repeated_sender =
-        decltype(execution::repeat(iteration_sender{.iterations_started = &starts,
-                                                    .iterations_before_terminal = 1,
-                                                    .terminal = terminate_as::error}));
+        decltype(execution::ext::repeat(iteration_sender{.iterations_started = &starts,
+                                                         .iterations_before_terminal = 1,
+                                                         .terminal = terminate_as::error}));
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<repeated_sender>,
                                 execution::completion_signatures<execution::set_error_t(int),
                                                                  execution::set_stopped_t()>>);
 }
 
 TEST_CASE("repeat exposes no completions for a value-only predecessor", "[repeat][signatures]") {
-    using repeated_sender = decltype(execution::just() | execution::repeat());
+    using repeated_sender = decltype(execution::just() | execution::ext::repeat());
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<repeated_sender>,
                                 execution::completion_signatures<>>);
 
@@ -347,7 +348,7 @@ TEST_CASE("repeat exposes no completions for a value-only predecessor", "[repeat
         struct empty_receiver {
             using receiver_concept = execution::receiver_tag;
         };
-        auto work = execution::repeat(execution::just());
+        auto work = execution::ext::repeat(execution::just());
         auto operation = execution::connect(work, empty_receiver{});
         execution::start(operation);
     };
@@ -365,7 +366,7 @@ TEST_CASE("repeat needs only its advertised error handler", "[repeat][signatures
     auto work = iteration_sender{.iterations_started = &starts,
                                  .iterations_before_terminal = 2,
                                  .terminal = terminate_as::error} |
-                execution::upon_stopped([]() noexcept {}) | execution::repeat();
+                execution::upon_stopped([]() noexcept {}) | execution::ext::repeat();
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<decltype(work)>,
                                 execution::completion_signatures<execution::set_error_t(int)>>);
     auto operation = execution::connect(work, error_only_receiver{.error = &error});
@@ -386,7 +387,7 @@ TEST_CASE("repeat needs only its advertised stopped handler", "[repeat][signatur
     auto work = iteration_sender{.iterations_started = &starts,
                                  .iterations_before_terminal = 2,
                                  .terminal = terminate_as::stopped} |
-                execution::upon_error([](int) noexcept {}) | execution::repeat();
+                execution::upon_error([](int) noexcept {}) | execution::ext::repeat();
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<decltype(work)>,
                                 execution::completion_signatures<execution::set_stopped_t()>>);
     auto operation = execution::connect(work, stopped_only_receiver{.completions = &completions});
@@ -404,7 +405,7 @@ TEST_CASE("repeat serializes cross-thread completions and forwards its terminal 
 
     threaded_completion pending{.timing = timing};
     const auto completion =
-        run_and_destroy(execution::repeat(threaded_sender{.pending = pending}),
+        run_and_destroy(execution::ext::repeat(threaded_sender{.pending = pending}),
                         [&](auto& operation) { pending.run(operation, 3, terminal); });
 
     REQUIRE(pending.starts == 4);
@@ -430,7 +431,7 @@ TEST_CASE("repeat requires reusable senders with values and storable errors",
 }
 
 TEST_CASE("repeat omits error storage when no errors are advertised", "[repeat][error]") {
-    using no_error_storage = execution::detail::repeat::pending_error<
+    using no_error_storage = execution::ext::detail::repeat::pending_error<
         error_recording_receiver, execution::completion_signatures<execution::set_value_t()>>;
     STATIC_REQUIRE(std::is_empty_v<no_error_storage>);
     STATIC_REQUIRE_FALSE(can_store_error<no_error_storage, int>);
@@ -438,7 +439,7 @@ TEST_CASE("repeat omits error storage when no errors are advertised", "[repeat][
 
 TEST_CASE("pending error accepts only declared and nonthrowing error arguments",
           "[repeat][error]") {
-    using storage = execution::detail::repeat::pending_error<
+    using storage = execution::ext::detail::repeat::pending_error<
         error_recording_receiver,
         execution::completion_signatures<execution::set_error_t(int),
                                          execution::set_error_t(tracked_error),
@@ -453,7 +454,7 @@ TEST_CASE("pending error accepts only declared and nonthrowing error arguments",
 }
 
 TEST_CASE("pending error destroys its owned error", "[repeat][error][lifecycle]") {
-    using storage = execution::detail::repeat::pending_error<
+    using storage = execution::ext::detail::repeat::pending_error<
         error_recording_receiver,
         execution::completion_signatures<execution::set_error_t(int),
                                          execution::set_error_t(tracked_error)>>;
@@ -503,7 +504,7 @@ TEST_CASE("repeat delivers move-only aligned errors while the receiver destroys 
           "[repeat][error][lifecycle]") {
     error_lifetime lifetime;
     const auto completion = complete_and_destroy<error_destroying_receiver>(
-        execution::repeat(tracked_error_sender{.lifetime = &lifetime}));
+        execution::ext::repeat(tracked_error_sender{.lifetime = &lifetime}));
     REQUIRE(completion.errors == 1);
     REQUIRE(completion.error == 42);
     REQUIRE(lifetime.moved == 2);
@@ -522,7 +523,7 @@ TEST_CASE("repeat iterates synchronously without growing the stack", "[repeat][l
                                                      .iterations_before_terminal = repetitions,
                                                      .terminal = terminate_as::error},
                                           .observations = &observations} |
-                execution::repeat();
+                execution::ext::repeat();
     auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
 
     execution::start(operation);
@@ -538,9 +539,9 @@ TEST_CASE("repeat iterates synchronously without growing the stack", "[repeat][l
 TEST_CASE("repeat forwards stopped without another iteration", "[repeat][stopped]") {
     int starts = 0;
     result completion;
-    auto work = execution::repeat(iteration_sender{.iterations_started = &starts,
-                                                   .iterations_before_terminal = 3,
-                                                   .terminal = terminate_as::stopped});
+    auto work = execution::ext::repeat(iteration_sender{.iterations_started = &starts,
+                                                        .iterations_before_terminal = 3,
+                                                        .terminal = terminate_as::stopped});
     auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
 
     execution::start(operation);
@@ -558,12 +559,12 @@ TEST_CASE("repeat aligns each child and destroys it before reconstructing its re
     iteration_observations observations;
     result completion;
     {
-        auto work =
-            execution::repeat(observed_iteration_sender{.source = {.iterations_started = &starts,
-                                                                   .iterations_before_terminal = 4,
-                                                                   .terminal = terminate_as::error,
-                                                                   .lifetime = &lifetime},
-                                                        .observations = &observations});
+        auto work = execution::ext::repeat(
+            observed_iteration_sender{.source = {.iterations_started = &starts,
+                                                 .iterations_before_terminal = 4,
+                                                 .terminal = terminate_as::error,
+                                                 .lifetime = &lifetime},
+                                      .observations = &observations});
         auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
         REQUIRE(lifetime.constructed == 0);
 
@@ -584,7 +585,7 @@ TEST_CASE("repeat aligns each child and destroys it before reconstructing its re
 TEST_CASE("repeat discards alternating value completion shapes", "[repeat][values]") {
     int starts = 0;
     result completion;
-    auto work = execution::repeat(multi_value_sender{.starts = &starts});
+    auto work = execution::ext::repeat(multi_value_sender{.starts = &starts});
     auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
 
     execution::start(operation);
@@ -600,7 +601,7 @@ TEST_CASE("repeat resumes after deferred values and forwards deferred terminal c
           "[repeat][deferred]") {
     deferred_completion pending;
     result completion;
-    auto work = execution::repeat(deferred_sender{.pending = &pending});
+    auto work = execution::ext::repeat(deferred_sender{.pending = &pending});
     auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
     REQUIRE(pending.starts == 0);
     execution::start(operation);
@@ -640,11 +641,11 @@ TEST_CASE("repeat permits its operation to be destroyed by a synchronous termina
     SECTION("error completion") { terminal = terminate_as::error; }
     SECTION("stopped completion") { terminal = terminate_as::stopped; }
 
-    const auto completion =
-        complete_and_destroy(execution::repeat(iteration_sender{.iterations_started = &starts,
-                                                                .iterations_before_terminal = 0,
-                                                                .terminal = terminal,
-                                                                .lifetime = &lifetime}));
+    const auto completion = complete_and_destroy(
+        execution::ext::repeat(iteration_sender{.iterations_started = &starts,
+                                                .iterations_before_terminal = 0,
+                                                .terminal = terminal,
+                                                .lifetime = &lifetime}));
 
     REQUIRE(starts == 1);
     REQUIRE(completion.values == 0);
@@ -662,13 +663,13 @@ TEST_CASE("repeat permits its operation to be destroyed by a deferred terminal c
     SECTION("error completion") { terminal = completion_kind::error; }
     SECTION("stopped completion") { terminal = completion_kind::stopped; }
 
-    const auto completion = run_and_destroy(execution::repeat(deferred_sender{.pending = &pending}),
-                                            [&](auto& operation) {
-                                                execution::start(operation);
-                                                pending.deliver(completion_kind::value);
-                                                REQUIRE(pending.starts == 2);
-                                                pending.deliver(terminal);
-                                            });
+    const auto completion = run_and_destroy(
+        execution::ext::repeat(deferred_sender{.pending = &pending}), [&](auto& operation) {
+            execution::start(operation);
+            pending.deliver(completion_kind::value);
+            REQUIRE(pending.starts == 2);
+            pending.deliver(terminal);
+        });
 
     REQUIRE(completion.values == 0);
     REQUIRE(completion.errors == (terminal == completion_kind::error ? 1 : 0));
@@ -686,7 +687,7 @@ TEST_CASE("repeat and upon_error keep error policy outside the loop", "[repeat][
     auto work = iteration_sender{.iterations_started = &starts,
                                  .iterations_before_terminal = 5,
                                  .terminal = terminate_as::error} |
-                execution::repeat() |
+                execution::ext::repeat() |
                 execution::upon_error([&handled](int error) noexcept { handled = error; });
     auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
 

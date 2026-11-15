@@ -3,7 +3,7 @@
 
 #include "esp_execution/just.hpp"
 #include "esp_execution/let_value.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/then.hpp"
 
 #include "esp_execution_test/execution.hpp"
@@ -602,7 +602,7 @@ TEST_CASE("let_value owns move-only callables and repeats reusable pipelines",
                         ++calls;
                         return execution::just(value);
                     }) |
-                    execution::repeat();
+                    execution::ext::repeat();
         auto operation = execution::connect(work, result_receiver{.state = &completion});
         execution::start(operation);
         REQUIRE(starts == 4);

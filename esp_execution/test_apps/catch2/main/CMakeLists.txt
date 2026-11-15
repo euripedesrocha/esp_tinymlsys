@@ -3,22 +3,24 @@ set(portable_sources
     "test_exception_handling.cpp"
     "test_value_types.cpp"
     "test_control_flow.cpp"
-    "test_repeat.cpp"
-    "test_repeat_n.cpp"
-    "test_repeat_until.cpp"
     "test_let_value.cpp"
     "test_scheduler.cpp"
     "test_continues_on.cpp"
     "test_starts_on.cpp"
     "test_nonthrowing.cpp"
-    "test_io_concepts.cpp"
-    "test_io_primitives.cpp"
-    "test_io_environment.cpp"
-    "test_io_operation_environment.cpp"
-    "test_io_nonthrowing.cpp"
-    "test_io_operations.cpp"
-    "test_io_composition.cpp"
-    "test_io_transport.cpp"
+)
+set(extension_sources
+    "ext/test_repeat.cpp"
+    "ext/test_repeat_n.cpp"
+    "ext/test_repeat_until.cpp"
+    "ext/test_io_concepts.cpp"
+    "ext/test_io_primitives.cpp"
+    "ext/test_io_environment.cpp"
+    "ext/test_io_operation_environment.cpp"
+    "ext/test_io_nonthrowing.cpp"
+    "ext/test_io_operations.cpp"
+    "ext/test_io_composition.cpp"
+    "ext/test_io_transport.cpp"
 )
 set(freertos_sources
     "test_freertos_wait.cpp"
@@ -41,6 +43,7 @@ idf_component_register(
     SRCS
         "test_main.cpp"
         ${portable_sources}
+        ${extension_sources}
         ${freertos_sources}
         ${peripheral_sources}
     INCLUDE_DIRS
@@ -57,6 +60,6 @@ idf_component_register(
 )
 
 set_source_files_properties(
-    "test_nonthrowing.cpp" "test_io_nonthrowing.cpp"
+    "test_nonthrowing.cpp" "ext/test_io_nonthrowing.cpp"
     PROPERTIES COMPILE_OPTIONS "-fno-exceptions"
 )

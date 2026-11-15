@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "esp_execution/just.hpp"
 #include "esp_execution/let_value.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/then.hpp"
 #include "esp_execution/upon_error.hpp"
 #include "esp_execution/upon_stopped.hpp"
@@ -241,7 +241,7 @@ TEST_CASE("initial connection may copy a nonthrowing movable receiver", "[connec
         check_receiver_copy(execution::just() |
                             execution::let_value([]() noexcept { return execution::just(42); }));
     }
-    SECTION("repeat_n") { check_receiver_copy(execution::repeat_n(execution::just(), 1)); }
+    SECTION("repeat_n") { check_receiver_copy(execution::ext::repeat_n(execution::just(), 1)); }
 }
 
 TEST_CASE("dependent connection guarantees use the exact receiver environment",
@@ -363,13 +363,13 @@ TEST_CASE("repetition reports child connection failures",
     const int fail_at = GENERATE(1, 3);
     int connections = 0, starts = 0;
     connection_sender source{&connections, &starts, true, fail_at};
-    SECTION("repeat") { check_exception(run(execution::repeat(source)), 3); }
+    SECTION("repeat") { check_exception(run(execution::ext::repeat(source)), 3); }
     SECTION("repeat_until") {
-        check_exception(run(execution::repeat_until(source, [](int) noexcept { return false; })),
-                        3);
+        check_exception(
+            run(execution::ext::repeat_until(source, [](int) noexcept { return false; })), 3);
     }
     SECTION("repeat_n with destruction on error") {
-        auto work = execution::repeat_n(source, 3);
+        auto work = execution::ext::repeat_n(source, 3);
         STATIC_REQUIRE(
             std::same_as<
                 execution::completion_signatures_of_t<decltype(work)>,

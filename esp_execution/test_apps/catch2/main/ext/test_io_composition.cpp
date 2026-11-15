@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "esp_execution.hpp"
-#include "esp_execution/io/operations.hpp"
+#include "esp_execution/ext/io/operations.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
 #include <system_error>
@@ -122,7 +122,7 @@ SCENARIO("Deferred I/O factories report exceptions while copying sender referenc
 
     GIVEN("a noexcept read factory returning a sender reference whose copy throws") {
         WHEN("a primitive read is connected and started") {
-            auto sender = ex::io::async_read_some(endpoint, buffer);
+            auto sender = ex::ext::io::async_read_some(endpoint, buffer);
             CHECK(endpoint.copies == 0);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             CHECK(endpoint.copies == 0);
@@ -137,7 +137,7 @@ SCENARIO("Deferred I/O factories report exceptions while copying sender referenc
         }
 
         WHEN("an exact read is connected and started") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             CHECK(endpoint.copies == 0);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             CHECK(endpoint.copies == 0);
@@ -154,7 +154,7 @@ SCENARIO("Deferred I/O factories report exceptions while copying sender referenc
 
     GIVEN("a noexcept write factory returning a sender reference whose copy throws") {
         WHEN("a primitive write is connected and started") {
-            auto sender = ex::io::async_write_some(endpoint, buffer);
+            auto sender = ex::ext::io::async_write_some(endpoint, buffer);
             CHECK(endpoint.copies == 0);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             CHECK(endpoint.copies == 0);
@@ -169,7 +169,7 @@ SCENARIO("Deferred I/O factories report exceptions while copying sender referenc
         }
 
         WHEN("an exact write is connected and started") {
-            auto sender = ex::io::async_write(endpoint, buffer);
+            auto sender = ex::ext::io::async_write(endpoint, buffer);
             CHECK(endpoint.copies == 0);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             CHECK(endpoint.copies == 0);
@@ -186,7 +186,7 @@ SCENARIO("Deferred I/O factories report exceptions while copying sender referenc
 
     GIVEN("a noexcept native query factory returning a sender reference whose copy throws") {
         WHEN("a native query is connected and started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             CHECK(endpoint.copies == 0);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             CHECK(endpoint.copies == 0);
@@ -208,7 +208,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
     failure_state state;
     fallible_endpoint endpoint{&state};
     failure_output output;
-    using exact_read = decltype(ex::io::async_read(endpoint, buffer));
+    using exact_read = decltype(ex::ext::io::async_read(endpoint, buffer));
     STATIC_REQUIRE(
         std::same_as<
             ex::completion_signatures_of_t<exact_read>,
@@ -219,7 +219,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         state.fail_factory_at = 0;
 
         WHEN("an exact read is started") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -234,7 +234,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         }
 
         WHEN("an exact write follows a buffer sender") {
-            auto sender = ex::just(buffer) | ex::io::async_write(endpoint);
+            auto sender = ex::just(buffer) | ex::ext::io::async_write(endpoint);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -249,7 +249,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         }
 
         WHEN("a composed query follows command and response buffers") {
-            auto sender = ex::just(buffer, buffer) | ex::io::async_query(endpoint);
+            auto sender = ex::just(buffer, buffer) | ex::ext::io::async_query(endpoint);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -268,7 +268,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         state.fail_connect = true;
 
         WHEN("an exact read is started") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -283,7 +283,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         }
 
         WHEN("an exact write follows a buffer sender") {
-            auto sender = ex::just(buffer) | ex::io::async_write(endpoint);
+            auto sender = ex::just(buffer) | ex::ext::io::async_write(endpoint);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -298,7 +298,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         }
 
         WHEN("a composed query follows command and response buffers") {
-            auto sender = ex::just(buffer, buffer) | ex::io::async_query(endpoint);
+            auto sender = ex::just(buffer, buffer) | ex::ext::io::async_query(endpoint);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -317,7 +317,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         state.fail_factory_at = 1;
 
         WHEN("the composed operation is started") {
-            auto sender = ex::io::async_read(endpoint, buffer);
+            auto sender = ex::ext::io::async_read(endpoint, buffer);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -336,7 +336,7 @@ SCENARIO("I/O compositions propagate factory and connection exceptions", "[io][e
         state.fail_factory_at = 2;
 
         WHEN("the composed operation is started") {
-            auto sender = ex::io::async_query(endpoint, buffer, buffer);
+            auto sender = ex::ext::io::async_query(endpoint, buffer, buffer);
             auto operation = ex::connect(std::move(sender), failure_receiver{&output});
             ex::start(operation);
 
@@ -362,7 +362,7 @@ SCENARIO("I/O operations compose with predecessors", "[io][composition]") {
 
     GIVEN("an endpoint acknowledging one byte per primitive") {
         WHEN("a primitive read is started directly") {
-            auto sender = ex::io::async_read_some(ep, buffer);
+            auto sender = ex::ext::io::async_read_some(ep, buffer);
             CHECK(ep.calls == 0);
             auto operation = ex::connect(sender, receiver{&values});
             ex::start(operation);
@@ -375,7 +375,7 @@ SCENARIO("I/O operations compose with predecessors", "[io][composition]") {
         }
 
         WHEN("a primitive read follows a buffer through the pipe form") {
-            auto sender = ex::just(std::span{buffer}) | ex::io::async_read_some(ep);
+            auto sender = ex::just(std::span{buffer}) | ex::ext::io::async_read_some(ep);
             CHECK(ep.calls == 0);
             auto operation = ex::connect(sender, receiver{&values});
             ex::start(operation);
@@ -388,7 +388,7 @@ SCENARIO("I/O operations compose with predecessors", "[io][composition]") {
         }
 
         WHEN("a primitive read follows an explicit buffer sender") {
-            auto sender = ex::io::async_read_some(ex::just(std::span{buffer}), ep);
+            auto sender = ex::ext::io::async_read_some(ex::just(std::span{buffer}), ep);
             CHECK(ep.calls == 0);
             auto operation = ex::connect(sender, receiver{&values});
             ex::start(operation);
@@ -401,7 +401,7 @@ SCENARIO("I/O operations compose with predecessors", "[io][composition]") {
         }
 
         WHEN("an exact read requests all ten thousand bytes") {
-            auto sender = ex::io::async_read(ep, buffer);
+            auto sender = ex::ext::io::async_read(ep, buffer);
             auto operation = ex::connect(sender, receiver{&values});
             ex::start(operation);
 

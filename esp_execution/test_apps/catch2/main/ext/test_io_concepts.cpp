@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/io/primitives.hpp"
+#include "esp_execution/ext/io/primitives.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <concepts>
 #include <optional>
@@ -46,15 +46,15 @@ struct non_sender {
 };
 
 TEST_CASE("I/O concepts describe asynchronous byte capabilities", "[io][concepts]") {
-    STATIC_REQUIRE(ex::io::readable<input> && !ex::io::writable<input>);
-    STATIC_REQUIRE(ex::io::writable<output> && !ex::io::readable<output>);
-    STATIC_REQUIRE(!ex::io::readable<count_only>);
-    STATIC_REQUIRE(!ex::io::readable<throwing_condition>);
-    STATIC_REQUIRE(!ex::io::readable<environment_io>);
-    STATIC_REQUIRE(ex::io::read_write<environment_io, io_env>);
+    STATIC_REQUIRE(ex::ext::io::readable<input> && !ex::ext::io::writable<input>);
+    STATIC_REQUIRE(ex::ext::io::writable<output> && !ex::ext::io::readable<output>);
+    STATIC_REQUIRE(!ex::ext::io::readable<count_only>);
+    STATIC_REQUIRE(!ex::ext::io::readable<throwing_condition>);
+    STATIC_REQUIRE(!ex::ext::io::readable<environment_io>);
+    STATIC_REQUIRE(ex::ext::io::read_write<environment_io, io_env>);
     STATIC_REQUIRE(
-        !std::invocable<decltype(ex::io::async_read_some), non_sender&, std::span<std::byte>>);
-    STATIC_REQUIRE(!std::invocable<decltype(ex::io::async_write_some), non_sender&,
+        !std::invocable<decltype(ex::ext::io::async_read_some), non_sender&, std::span<std::byte>>);
+    STATIC_REQUIRE(!std::invocable<decltype(ex::ext::io::async_write_some), non_sender&,
                                    std::span<const std::byte>>);
 }
 } // namespace

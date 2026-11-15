@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "esp_execution/just.hpp"
-#include "esp_execution/repeat.hpp"
+#include "esp_execution/ext/repeat.hpp"
 
 #include "esp_execution_test/execution.hpp"
 
@@ -95,7 +95,7 @@ struct throwing_predicate {
 
 template <class Sender, class Predicate>
 concept can_repeat_until = requires(Sender&& sender, Predicate&& predicate) {
-    requires execution::sender_in<decltype(execution::repeat_until(
+    requires execution::sender_in<decltype(execution::ext::repeat_until(
         std::forward<Sender>(sender), std::forward<Predicate>(predicate)))>;
 };
 
@@ -109,7 +109,7 @@ concept can_connect = requires(Sender&& sender, Receiver&& receiver) {
 TEST_CASE("repeat_until exposes value and predecessor terminal completions",
           "[repeat_until][signatures]") {
     using repeated_sender =
-        decltype(execution::repeat_until(multi_value_sender{}, multi_value_predicate{}));
+        decltype(execution::ext::repeat_until(multi_value_sender{}, multi_value_predicate{}));
     STATIC_REQUIRE(
         std::same_as<
             execution::completion_signatures_of_t<repeated_sender>,
@@ -130,8 +130,8 @@ TEST_CASE("repeat_until requires a nonthrowing predicate for every value shape",
 TEST_CASE("repeat_until needs only its advertised value handler", "[repeat_until][signatures]") {
     int completions = 0;
     int iterations = 0;
-    auto work = execution::repeat_until(execution::just(),
-                                        [&iterations]() noexcept { return ++iterations == 3; });
+    auto work = execution::ext::repeat_until(
+        execution::just(), [&iterations]() noexcept { return ++iterations == 3; });
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<decltype(work)>,
                                 execution::completion_signatures<execution::set_value_t()>>);
     auto operation = execution::connect(work, value_only_receiver{.completions = &completions});
@@ -142,17 +142,17 @@ TEST_CASE("repeat_until needs only its advertised value handler", "[repeat_until
 
 TEST_CASE("repeat_until validates its predicate against the receiver environment",
           "[repeat_until][environment]") {
-    using default_only =
-        decltype(execution::repeat_until(environment_dependent_sender{}, single_value_predicate{}));
-    using environment_aware =
-        decltype(execution::repeat_until(environment_dependent_sender{}, multi_value_predicate{}));
+    using default_only = decltype(execution::ext::repeat_until(environment_dependent_sender{},
+                                                               single_value_predicate{}));
+    using environment_aware = decltype(execution::ext::repeat_until(environment_dependent_sender{},
+                                                                    multi_value_predicate{}));
 
     STATIC_REQUIRE_FALSE(can_connect<default_only, repeat_test_env_receiver>);
     STATIC_REQUIRE(can_connect<environment_aware, repeat_test_env_receiver>);
 
     result completion;
-    auto work = execution::repeat_until(move_only_sender{environment_dependent_sender{}},
-                                        multi_value_predicate{});
+    auto work = execution::ext::repeat_until(move_only_sender{environment_dependent_sender{}},
+                                             multi_value_predicate{});
     auto operation =
         execution::connect(std::move(work), repeat_test_env_receiver{{.state = &completion}});
     execution::start(operation);
@@ -167,9 +167,9 @@ TEST_CASE("repeat_until assembles without predecessor signatures in empty_env",
     auto source = numbered_iteration_sender{.iterations_started = &starts,
                                             .iterations_before_terminal = 5,
                                             .terminal = terminate_as::error};
-    auto work =
-        execution::repeat_until(environment_only_sender<decltype(source), repeat_test_env>{source},
-                                [](int value) noexcept { return value == 3; });
+    auto work = execution::ext::repeat_until(
+        environment_only_sender<decltype(source), repeat_test_env>{source},
+        [](int value) noexcept { return value == 3; });
     using sender = decltype(work);
     STATIC_REQUIRE_FALSE(execution::sender_in<sender>);
     STATIC_REQUIRE(execution::sender_in<sender, repeat_test_env>);
@@ -202,7 +202,7 @@ TEST_CASE("repeat_until completes when its predicate becomes true", "[repeat_unt
     auto work = numbered_iteration_sender{.iterations_started = &starts,
                                           .iterations_before_terminal = successes,
                                           .terminal = terminate_as::error} |
-                execution::repeat_until([&](int value) noexcept {
+                execution::ext::repeat_until([&](int value) noexcept {
                     predicate_calls += 1;
                     return value == successes;
                 });
@@ -224,7 +224,7 @@ TEST_CASE("repeat_until reconnects a move-only predecessor until its predicate s
     auto work = move_only_sender{numbered_iteration_sender{.iterations_started = &starts,
                                                            .iterations_before_terminal = 3,
                                                            .terminal = terminate_as::error}} |
-                execution::repeat_until([&predicate_calls](int iteration) noexcept {
+                execution::ext::repeat_until([&predicate_calls](int iteration) noexcept {
                     predicate_calls += 1;
                     return iteration == 3;
                 });
@@ -252,7 +252,7 @@ TEST_CASE("repeat_until forwards terminal completions", "[repeat_until][terminal
     auto work = numbered_iteration_sender{.iterations_started = &starts,
                                           .iterations_before_terminal = successes,
                                           .terminal = terminal} |
-                execution::repeat_until([&predicate_calls](int) noexcept {
+                execution::ext::repeat_until([&predicate_calls](int) noexcept {
                     predicate_calls += 1;
                     return false;
                 });
@@ -278,7 +278,7 @@ TEST_CASE("repeat_until invokes the predicate for alternating value shapes",
     bool arguments_valid = true;
     result completion;
     auto work = multi_value_sender{.starts = &starts} |
-                execution::repeat_until([&](auto... values) noexcept {
+                execution::ext::repeat_until([&](auto... values) noexcept {
                     if constexpr (sizeof...(values) == 1) {
                         single_calls += 1;
                         arguments_valid &= std::tuple{values...} == std::tuple{1};
@@ -303,11 +303,11 @@ TEST_CASE("repeat_until invokes the predicate for alternating value shapes",
 TEST_CASE("repeat_until gives each connection independent predicate state",
           "[repeat_until][ownership]") {
     int starts = 0;
-    const auto work =
-        iteration_sender{.iterations_started = &starts,
-                         .iterations_before_terminal = 6,
-                         .terminal = terminate_as::error} |
-        execution::repeat_until([remaining = 3]() mutable noexcept { return --remaining == 0; });
+    const auto work = iteration_sender{.iterations_started = &starts,
+                                       .iterations_before_terminal = 6,
+                                       .terminal = terminate_as::error} |
+                      execution::ext::repeat_until(
+                          [remaining = 3]() mutable noexcept { return --remaining == 0; });
     result first_completion;
     result second_completion;
     auto first_operation = execution::connect(work, result_receiver{.state = &first_completion});
@@ -336,7 +336,7 @@ TEST_CASE("repeat_until forwards move-only values to an rvalue predicate argumen
     result completion;
     auto work =
         value_factory_sender{[&starts]() noexcept { return std::make_unique<int>(++starts); }} |
-        execution::repeat_until([&](std::unique_ptr<int>&& value) noexcept {
+        execution::ext::repeat_until([&](std::unique_ptr<int>&& value) noexcept {
             predicate_calls += 1;
             received = std::move(value);
             return *received == 3;
@@ -361,7 +361,7 @@ TEST_CASE("repeat_until preserves reference identity and predicate mutations",
     bool same_object = true;
     result completion;
     auto work = value_factory_sender{[&source_value]() noexcept -> int& { return source_value; }} |
-                execution::repeat_until([&](int& value) noexcept {
+                execution::ext::repeat_until([&](int& value) noexcept {
                     predicate_calls += 1;
                     same_object &= std::addressof(value) == std::addressof(source_value);
                     value += 1;
@@ -386,7 +386,7 @@ TEST_CASE("repeat_until owns a move-only predicate through an rvalue adaptor",
     };
     STATIC_REQUIRE(can_repeat_until<iteration_sender, decltype(predicate)>);
     STATIC_REQUIRE_FALSE(can_repeat_until<iteration_sender, decltype(predicate)&>);
-    auto adaptor = execution::repeat_until(std::move(predicate));
+    auto adaptor = execution::ext::repeat_until(std::move(predicate));
     STATIC_REQUIRE(std::invocable<decltype(adaptor), iteration_sender>);
     STATIC_REQUIRE_FALSE(std::invocable<decltype(adaptor)&, iteration_sender>);
 
@@ -415,8 +415,9 @@ TEST_CASE("repeat_until waits for deferred values before invoking its predicate"
     deferred_completion pending;
     int predicate_calls = 0;
     result completion;
-    auto work = execution::repeat_until(deferred_sender{.pending = &pending},
-                                        [&]() noexcept { return ++predicate_calls == successes; });
+    auto work = execution::ext::repeat_until(deferred_sender{.pending = &pending}, [&]() noexcept {
+        return ++predicate_calls == successes;
+    });
     auto operation = execution::connect(work, result_receiver{.state = &completion});
     REQUIRE(pending.starts == 0);
     execution::start(operation);
@@ -446,8 +447,8 @@ TEST_CASE("repeat_until permits its operation to be destroyed by the final defer
     deferred_completion pending;
     int predicate_calls = 0;
     const auto completion = run_and_destroy(
-        execution::repeat_until(deferred_sender{.pending = &pending},
-                                [&]() noexcept { return ++predicate_calls == successes; }),
+        execution::ext::repeat_until(deferred_sender{.pending = &pending},
+                                     [&]() noexcept { return ++predicate_calls == successes; }),
         [&](auto& operation) {
             execution::start(operation);
             REQUIRE(predicate_calls == 0);

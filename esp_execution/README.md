@@ -5,8 +5,9 @@ lifecycle on both the ESP-IDF Linux target and embedded targets. It is not a con
 Execution control library.
 
 The vocabulary follows the N5054 working draft, including the current `sender_tag`, `receiver_tag`, and
-`operation_state_tag` names. The complete public API can be included through the umbrella header,
-`esp_execution.hpp`, and is defined in namespace `esp::execution`.
+`operation_state_tag` names. The standard-derived sender/receiver vocabulary and adaptors are defined in namespace
+`esp::execution`. Project-owned portable extensions are in `esp::execution::ext`; platform
+resources remain in their explicit `idf` and `freertos` namespaces.
 
 > [!WARNING]
 > This implementation is incomplete. Do not treat it as a substitute for `std::execution` or
@@ -25,16 +26,19 @@ facilities. The GPTimer scheduling resource is built when the target supports GP
 
 ## Header Organization
 
-Applications can continue to include only the umbrella header:
+Include `esp_execution.hpp` for the standard-derived vocabulary and adaptors:
 
 ```cpp
 #include "esp_execution.hpp"
 ```
 
-Generic vocabulary and adaptors are available through the umbrella header or their individual headers under
-[`include/esp_execution`](include/esp_execution). Platform scheduling resources use separate headers:
-[`freertos/task_context.hpp`](include/esp_execution/freertos/task_context.hpp) and
-[`idf/gptimer_context.hpp`](include/esp_execution/idf/gptimer_context.hpp).
+The umbrella header exports only the standard-derived vocabulary and adaptors. Project-owned portable
+extensions require explicit includes under [`include/esp_execution/ext`](include/esp_execution/ext):
+`repeat*` adaptors (`ext/repeat.hpp`), byte I/O (`ext/io/primitives.hpp` and
+`ext/io/operations.hpp`), and enum flags
+(`ext/enum_flags.hpp`). These are project extension APIs, not standard execution APIs. Platform scheduling
+resources also require explicit headers: [`freertos/task_context.hpp`](include/esp_execution/freertos/task_context.hpp)
+and [`idf/gptimer_context.hpp`](include/esp_execution/idf/gptimer_context.hpp).
 
 ## Lifecycle
 

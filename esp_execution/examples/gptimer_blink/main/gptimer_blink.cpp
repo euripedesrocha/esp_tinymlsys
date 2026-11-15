@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
+#include "esp_execution/ext/repeat.hpp"
 #include <chrono>
 #include <contracts>
 #include <exception>
@@ -92,7 +93,7 @@ extern "C" void app_main() {
                     ESP_LOGI("gptimer-blink", "RGB LED is %s on %s", on ? "on" : "off",
                              pcTaskGetName(nullptr));
                 }) |
-                execution::repeat() | execution::upon_error(describe_error{}) |
+                execution::ext::repeat() | execution::upon_error(describe_error{}) |
                 execution::upon_stopped([]() noexcept { return "Task context stopped"; });
 
     // wait owns the connected operation while app_main blocks.

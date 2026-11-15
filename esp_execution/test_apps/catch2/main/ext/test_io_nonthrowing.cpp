@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/io/operations.hpp"
+#include "esp_execution/ext/io/operations.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
 #include <array>
@@ -36,7 +36,7 @@ SCENARIO("I/O primitives execute with exceptions disabled", "[io][no_exceptions]
 
     GIVEN("a nonthrowing successful endpoint") {
         WHEN("a read primitive is started") {
-            auto sender = ex::io::async_read_some(object, buffer);
+            auto sender = ex::ext::io::async_read_some(object, buffer);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t(
                                             std::optional<native_error>, std::size_t)>>);
@@ -51,7 +51,7 @@ SCENARIO("I/O primitives execute with exceptions disabled", "[io][no_exceptions]
         }
 
         WHEN("a write primitive follows a buffer sender") {
-            auto sender = ex::just(std::span{buffer}) | ex::io::async_write_some(object);
+            auto sender = ex::just(std::span{buffer}) | ex::ext::io::async_write_some(object);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t(
                                             std::optional<native_error>, std::size_t)>>);
@@ -70,7 +70,7 @@ SCENARIO("I/O primitives execute with exceptions disabled", "[io][no_exceptions]
         object.condition = native_error::failed;
 
         WHEN("a read primitive is started") {
-            auto sender = ex::io::async_read_some(object, buffer);
+            auto sender = ex::ext::io::async_read_some(object, buffer);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t(
                                             std::optional<native_error>, std::size_t)>>);
@@ -85,7 +85,7 @@ SCENARIO("I/O primitives execute with exceptions disabled", "[io][no_exceptions]
         }
 
         WHEN("a write primitive is started") {
-            auto sender = ex::io::async_write_some(object, buffer);
+            auto sender = ex::ext::io::async_write_some(object, buffer);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t(
                                             std::optional<native_error>, std::size_t)>>);
@@ -119,7 +119,7 @@ SCENARIO("Native queries execute with exceptions disabled", "[io][no_exceptions]
 
     GIVEN("a nonthrowing native query endpoint") {
         WHEN("a native query is started directly") {
-            auto sender = ex::io::async_query(object, buffer, buffer);
+            auto sender = ex::ext::io::async_query(object, buffer, buffer);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t()>>);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), query_receiver{})));
@@ -136,7 +136,7 @@ SCENARIO("Native queries execute with exceptions disabled", "[io][no_exceptions]
 
         WHEN("a native query follows an explicit predecessor") {
             auto sender =
-                ex::io::async_query(ex::just(std::span{buffer}, std::span{buffer}), object);
+                ex::ext::io::async_query(ex::just(std::span{buffer}, std::span{buffer}), object);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t()>>);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), query_receiver{})));
@@ -153,7 +153,7 @@ SCENARIO("Native queries execute with exceptions disabled", "[io][no_exceptions]
 
         WHEN("a native query follows a predecessor through the pipe form") {
             auto sender =
-                ex::just(std::span{buffer}, std::span{buffer}) | ex::io::async_query(object);
+                ex::just(std::span{buffer}, std::span{buffer}) | ex::ext::io::async_query(object);
             STATIC_REQUIRE(std::same_as<ex::completion_signatures_of_t<decltype(sender)>,
                                         ex::completion_signatures<ex::set_value_t()>>);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), query_receiver{})));
@@ -193,7 +193,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
 
     GIVEN("a nonthrowing endpoint acknowledging the complete buffer") {
         WHEN("an exact read is started") {
-            auto sender = ex::io::async_read(object, buffer);
+            auto sender = ex::ext::io::async_read(object, buffer);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -206,7 +206,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("an exact write is started") {
-            auto sender = ex::io::async_write(object, buffer);
+            auto sender = ex::ext::io::async_write(object, buffer);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -219,7 +219,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("an empty exact read is started") {
-            auto sender = ex::io::async_read(object, {});
+            auto sender = ex::ext::io::async_read(object, {});
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -232,7 +232,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("an exact read follows a buffer sender") {
-            auto sender = ex::just(std::span{buffer}) | ex::io::async_read(object);
+            auto sender = ex::just(std::span{buffer}) | ex::ext::io::async_read(object);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -245,7 +245,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("an exact write follows a buffer sender") {
-            auto sender = ex::just(std::span{buffer}) | ex::io::async_write(object);
+            auto sender = ex::just(std::span{buffer}) | ex::ext::io::async_write(object);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -258,7 +258,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("a composed query is started") {
-            auto sender = ex::io::async_query(object, buffer, buffer);
+            auto sender = ex::ext::io::async_query(object, buffer, buffer);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -272,7 +272,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
 
         WHEN("a composed query follows command and response buffers") {
             auto sender =
-                ex::just(std::span{buffer}, std::span{buffer}) | ex::io::async_query(object);
+                ex::just(std::span{buffer}, std::span{buffer}) | ex::ext::io::async_query(object);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -289,7 +289,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         object.condition = native_error::failed;
 
         WHEN("an exact read is started") {
-            auto sender = ex::io::async_read(object, buffer);
+            auto sender = ex::ext::io::async_read(object, buffer);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -302,7 +302,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("an exact write is started") {
-            auto sender = ex::io::async_write(object, buffer);
+            auto sender = ex::ext::io::async_write(object, buffer);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);
@@ -315,7 +315,7 @@ SCENARIO("Exact transfers and composed queries execute with exceptions disabled"
         }
 
         WHEN("a composed query is started") {
-            auto sender = ex::io::async_query(object, buffer, buffer);
+            auto sender = ex::ext::io::async_query(object, buffer, buffer);
             STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), exact_receiver{})));
             auto operation = ex::connect(std::move(sender), exact_receiver{&output});
             ex::start(operation);

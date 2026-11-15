@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/io/operations.hpp"
+#include "esp_execution/ext/io/operations.hpp"
 #include "esp_execution/let_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
@@ -83,10 +83,10 @@ SCENARIO("Exact I/O preserves transport constraints", "[io][transport]") {
 
     GIVEN("a byte stream that acknowledges at most two bytes per read") {
         fragmented_stream stream;
-        STATIC_REQUIRE(ex::io::readable<fragmented_stream>);
+        STATIC_REQUIRE(ex::ext::io::readable<fragmented_stream>);
 
         WHEN("an exact read requests six bytes of an eight-byte destination") {
-            auto sender = ex::io::async_read(stream, std::span{bytes}.first(6));
+            auto sender = ex::ext::io::async_read(stream, std::span{bytes}.first(6));
             auto operation = ex::connect(std::move(sender), receiver{&output});
             ex::start(operation);
 
@@ -102,10 +102,10 @@ SCENARIO("Exact I/O preserves transport constraints", "[io][transport]") {
 
     GIVEN("an endpoint accepting only complete aligned four-byte samples") {
         aligned_samples samples;
-        STATIC_REQUIRE(ex::io::readable<aligned_samples>);
+        STATIC_REQUIRE(ex::ext::io::readable<aligned_samples>);
 
         WHEN("an exact read requests two complete aligned samples") {
-            auto sender = ex::io::async_read(samples, bytes);
+            auto sender = ex::ext::io::async_read(samples, bytes);
             auto operation = ex::connect(std::move(sender), receiver{&output});
             ex::start(operation);
 
@@ -118,7 +118,7 @@ SCENARIO("Exact I/O preserves transport constraints", "[io][transport]") {
         }
 
         WHEN("an exact read leaves an incomplete sample after its first acknowledgement") {
-            auto sender = ex::io::async_read(samples, std::span{bytes}.first(6));
+            auto sender = ex::ext::io::async_read(samples, std::span{bytes}.first(6));
             auto operation = ex::connect(std::move(sender), receiver{&output});
             ex::start(operation);
 
@@ -133,7 +133,7 @@ SCENARIO("Exact I/O preserves transport constraints", "[io][transport]") {
         }
 
         WHEN("an exact read supplies an unaligned destination") {
-            auto sender = ex::io::async_read(samples, std::span{bytes}.subspan(1, 4));
+            auto sender = ex::ext::io::async_read(samples, std::span{bytes}.subspan(1, 4));
             auto operation = ex::connect(std::move(sender), receiver{&output});
             ex::start(operation);
 
