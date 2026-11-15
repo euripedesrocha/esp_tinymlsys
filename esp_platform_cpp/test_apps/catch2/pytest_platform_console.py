@@ -11,8 +11,8 @@ SUMMARY = re.compile(r"\((\d+) assertions? in (\d+) test cases?\)")
 
 
 def test_platform_console(request, run_on, build_dir, target, suite, tmp_path):
-    filters = {"core": "[gptimer],[i2c][device]", "faults": "[faults]",
-               "hardware": "[gptimer],[i2c][hardware]"}
+    filters = {"core": "[gptimer],[i2c][device],[event_registration]", "faults": "[faults]",
+               "hardware": "[gptimer],[i2c][hardware],[event_registration]"}
     selection = "test " + filters[suite]
     if run_on == "target":
         dut = request.getfixturevalue("dut")

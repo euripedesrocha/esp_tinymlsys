@@ -5,10 +5,12 @@ handles and exposes their configuration, operations, and error codes through C++
 interfaces. It can be used directly from a FreeRTOS application.
 
 The component provides `esp::platform::gptimer`, a wrapper for ESP-IDF's
-general-purpose hardware timer driver, and `esp::platform::i2c` wrappers for
-native I2C master buses and devices. GPTimer supports counter access, alarms,
-interrupt callbacks, and waiting for callbacks to finish before releasing their
-state. I2C provides synchronous byte-span transfers.
+general-purpose hardware timer driver; `esp::platform::i2c` wrappers for native
+I2C master buses and devices; `esp::platform::event_loop` for native event-loop
+ownership; and `esp::platform::event_registration` for handler-registration
+ownership. GPTimer supports counter access, alarms, interrupt callbacks, and
+waiting for callbacks to finish before releasing their state. I2C provides
+synchronous byte-span transfers.
 
 ## Requirements
 
@@ -16,8 +18,9 @@ state. I2C provides synchronous byte-span transfers.
 - A C++26 compiler supporting `-fcontracts`. The component enables this flag.
 - The `esp_freertos_cpp` component.
 - `CONFIG_GPTIMER_ISR_CACHE_SAFE` disabled when using the GPTimer wrapper.
-- On targets with I2C support, `CONFIG_COMPILER_CXX_EXCEPTIONS=y` is required
-  to build the I2C wrapper.
+- `CONFIG_COMPILER_CXX_EXCEPTIONS=y` is required to build the event wrappers
+  and, on targets with I2C support, the I2C wrapper.
+- The event wrappers depend on ESP-IDF's `esp_event` component.
 
 ## Add to an application
 
@@ -121,3 +124,33 @@ their buffers until completion.
 See [I2C wrapper tests](test_apps/catch2/main/test_i2c.cpp) for native-call and
 transfer examples. The test app README describes its emulator and hardware
 profiles.
+
+## Event loops and registration
+
+Include `esp_platform_cpp/event.hpp` for custom event-loop ownership and handler
+registration. To own a native custom event loop, pass an
+`esp_event_loop_args_t` to configure its queue and dispatch task; `queue_size`
+must be positive. Construct and destroy the loop from task context. Set `task_name`
+to `nullptr` for manual dispatch, or provide a task name, priority, stack size,
+and core ID for a dedicated task. IDF borrows the configuration's `task_name`
+pointer, so its storage must outlive the loop. The noncopyable, nonmovable loop
+owns its native handle and dispatch resources; it must outlive all registrations
+and other users of that handle. Its constrained `invoke` forwards an action and
+arguments to the native handle, which remains borrowed by the action. Follow the
+action's execution-context and argument-lifetime requirements.
+
+Loop creation throws `std::system_error` on an IDF error, using the component's
+`esp::platform::idf_category()` error category. Native loop deletion errors are
+logged, and cleanup continues. The wrapper does not change ownership of
+ESP-IDF's default event loop.
+
+Register a handler for an exact event base and ID on the default event loop or a
+borrowed custom loop. The registration owns the native handler instance; the loop, base, and callback
+state are borrowed and must remain valid through callback execution. Construct
+and destroy registrations from task context. Destroy registrations outside
+their callback when releasing callback state, so native unregistration can join
+running callbacks. Registration construction throws `std::system_error` if IDF
+registration fails. Unregistration errors are logged, and cleanup continues.
+
+See [event registration tests](test_apps/catch2/main/test_event_registration.cpp)
+for default and custom loop usage.

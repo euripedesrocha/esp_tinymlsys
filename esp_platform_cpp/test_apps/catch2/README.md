@@ -1,6 +1,6 @@
 # Native platform tests
 
-This Catch2 app checks the `esp_platform_cpp` GPTimer and I2C wrappers on the
+This Catch2 app checks the `esp_platform_cpp` GPTimer, I2C, and event registration wrappers on the
 emulator or a XIAO ESP32-S3 Sense ML kit. Test sources are in [main](main/).
 
 ## Emulator
