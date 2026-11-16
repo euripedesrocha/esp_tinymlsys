@@ -27,7 +27,7 @@ void wait_for_completion(binary_semaphore& semaphore) {
 }
 } // namespace
 
-TEST_CASE("GPTimer counter access and chrono conversion follow its resolution", "[idf][gptimer]") {
+TEST_CASE("GPTimer counter access respects its native resolution and limits", "[idf][gptimer]") {
     std::uint32_t rate = 1'000'000;
     SECTION("one microsecond ticks") { rate = 1'000'000; }
     SECTION("half microsecond ticks") { rate = 2'000'000; }
@@ -38,13 +38,6 @@ TEST_CASE("GPTimer counter access and chrono conversion follow its resolution", 
                    .flags = {}}};
 
     REQUIRE(timer.resolution_hz() == rate);
-    const auto tick = std::chrono::nanoseconds{1'000'000'000 / rate};
-    REQUIRE(timer.ticks_for(0ns) == 0);
-    REQUIRE(timer.ticks_for(1ns) == 1);
-    REQUIRE(timer.ticks_for(tick) == 1);
-    REQUIRE(timer.ticks_for(tick + 1ns) == 2);
-    REQUIRE(timer.ticks_for(1ms) == rate / 1000);
-
     REQUIRE(timer.set_count(timer.max_count()).has_value());
     const auto maximum = timer.count();
     REQUIRE(maximum.has_value());
@@ -90,8 +83,9 @@ TEST_CASE("GPTimer joins a periodic handler and can reuse the counter", "[idf][g
     std::atomic_bool correct_event = true;
     // Deliberately const: binding borrows the callable with its original cv qualification.
     const auto handler = [&](const gptimer_alarm_event_data_t& event) noexcept -> bool {
-        if (!xPortInIsrContext() || event.alarm_value != 1000)
+        if (!xPortInIsrContext() || event.alarm_value != 1000) {
             correct_event.store(false);
+        }
         if (calls.fetch_add(1) == 0) {
             const auto released = done.release_from_isr();
             contract_assert(released.released);
@@ -158,8 +152,9 @@ void release(binary_semaphore& semaphore) noexcept {
 void join_suspended_task(TaskHandle_t task) {
     const auto started = xTaskGetTickCount();
     while (eTaskGetState(task) != eSuspended) {
-        if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(5000))
+        if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(5000)) {
             std::abort();
+        }
         vTaskDelay(TickType_t{1});
     }
     vTaskDelete(task);
@@ -176,14 +171,16 @@ enum class callback_phase { executing, pending };
 void wait_for_flag(const std::atomic_bool& flag) {
     const auto started = esp_timer_get_time();
     while (!flag.load()) {
-        if (esp_timer_get_time() - started >= gate_timeout_us)
+        if (esp_timer_get_time() - started >= gate_timeout_us) {
             std::abort();
+        }
     }
 }
 
 void require_success(std::expected<void, esp_err_t> result) {
-    if (!result)
+    if (!result) {
         std::abort();
+    }
 }
 
 struct observation {
@@ -219,8 +216,9 @@ struct fixture {
         remote_isr = xPortInIsrContext() && xPortGetCoreID() == interrupt_core;
         calls.fetch_add(1);
         callback_entered.store(true);
-        if (phase == callback_phase::executing)
+        if (phase == callback_phase::executing) {
             wait_for_flag(gate_open);
+        }
         callback_finished.store(true);
         return false;
     }
@@ -263,16 +261,18 @@ auto exercise_remote_join(callback_phase phase) -> observation {
     const auto initialized =
         xTaskCreatePinnedToCore(initialize_on_interrupt_core, "timer_irq_setup", 4096, &state,
                                 tskIDLE_PRIORITY + 2, &initializer, interrupt_core);
-    if (initialized != pdPASS)
+    if (initialized != pdPASS) {
         std::abort();
+    }
     wait_for_completion(state.ready);
 
     TaskHandle_t joiner = nullptr;
     const auto created =
         xTaskCreatePinnedToCore(join_on_controller_core, "timer_join", 4096, &state,
                                 tskIDLE_PRIORITY + 3, &joiner, controller_core);
-    if (created != pdPASS)
+    if (created != pdPASS) {
         std::abort();
+    }
 
     if (phase == callback_phase::pending) {
         release(state.mask_request);
@@ -291,12 +291,15 @@ auto exercise_remote_join(callback_phase phase) -> observation {
         const auto started = esp_timer_get_time();
         while (true) {
             const auto count = state.timer->count();
-            if (!count)
+            if (!count) {
                 std::abort();
-            if (*count >= deadline)
+            }
+            if (*count >= deadline) {
                 break;
-            if (esp_timer_get_time() - started >= gate_timeout_us)
+            }
+            if (esp_timer_get_time() - started >= gate_timeout_us) {
                 std::abort();
+            }
         }
         // The counter passed an enabled one-shot alarm while its IRQ was masked.
         result.scenario_ready = state.interrupts_masked.load() && !state.callback_entered.load();
@@ -306,8 +309,9 @@ auto exercise_remote_join(callback_phase phase) -> observation {
     wait_for_flag(state.join_called);
     const auto started = esp_timer_get_time();
     while (!state.join_returned.load() && eTaskGetState(joiner) != eBlocked) {
-        if (esp_timer_get_time() - started >= gate_timeout_us)
+        if (esp_timer_get_time() - started >= gate_timeout_us) {
             std::abort();
+        }
     }
     result.join_waited = !state.join_returned.load() && eTaskGetState(joiner) == eBlocked;
     state.gate_open.store(true);
@@ -317,8 +321,9 @@ auto exercise_remote_join(callback_phase phase) -> observation {
 
     // Independent cleanup fence: even a broken stop_and_join must not make a
     // failing regression test unwind callback storage still used by the ISR.
-    if (esp_ipc_call_blocking(interrupt_core, [](void*) {}, nullptr) != ESP_OK)
+    if (esp_ipc_call_blocking(interrupt_core, [](void*) {}, nullptr) != ESP_OK) {
         std::abort();
+    }
     result.join_succeeded = state.join_succeeded;
     result.callback_finished_at_return = state.finished_at_return;
     result.callback_was_remote_isr = state.remote_isr;

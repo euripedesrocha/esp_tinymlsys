@@ -1,19 +1,21 @@
 # Native platform tests
 
-This Catch2 app checks the `esp_platform_cpp` GPTimer, I2C, and event registration wrappers on the
-emulator or a XIAO ESP32-S3 Sense ML kit. Test sources are in [main](main/).
+This Catch2 app checks the `esp_platform_cpp` GPTimer, I2C, and event
+registration wrappers against the emulator or hardware. Test sources are in
+[main](main/). For Linux unit tests, including resource tests, see the
+[host test README](../host/README.md).
 
 ## Emulator
 
-Use the workspace ESP-IDF environment with the ESP emulator installed. From the
-repository root, run:
+Use the workspace ESP-IDF environment with the ESP emulator installed. From
+the repository root, run:
 
 ```sh
 pytest esp_platform_cpp/test_apps/catch2/pytest_platform_console.py -v
 ```
 
-By default, this runs the `core` and `faults` suites in the emulator. To run
-only one suite, add `--suite core` or `--suite faults` to the command.
+By default, this builds and runs the `core` suite in the emulator. The run
+ends with pytest reporting `passed`.
 
 ## Hardware
 

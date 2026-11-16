@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <esp_event.h>
@@ -30,15 +31,17 @@ struct observation {
 
 void record_event(void* argument, esp_event_base_t base, std::int32_t id, void* data) noexcept {
     auto& observed = *static_cast<observation*>(argument);
-    if (base != registration_test_events || id != value_event || xPortInIsrContext())
+    if (base != registration_test_events || id != value_event || xPortInIsrContext()) {
         observed.correct_route.store(false);
+    }
     observed.value.store(*static_cast<int*>(data) * observed.multiplier);
     observed.calls.fetch_add(1);
 }
 
 void signal_fence(void* argument, esp_event_base_t, std::int32_t, void*) noexcept {
-    if (!static_cast<binary_semaphore*>(argument)->release())
+    if (!static_cast<binary_semaphore*>(argument)->release()) {
         std::abort();
+    }
 }
 
 struct default_loop {
@@ -99,8 +102,9 @@ TEST_CASE("Custom event registrations preserve independent instances and borrowe
         event_registration first{handle, registration_test_events, value_event, record_event,
                                  &retained};
         {
-            event_registration second{handle, registration_test_events, value_event, record_event,
-                                      &scoped};
+            event_registration original{handle, registration_test_events, value_event, record_event,
+                                        &scoped};
+            event_registration second{std::move(original)};
             dispatch(3);
             REQUIRE(retained.calls.load() == 1);
             REQUIRE(scoped.calls.load() == 1);

@@ -6,27 +6,14 @@
 #include <contracts>
 #include <cstdlib>
 
-#if CONFIG_IDF_TARGET_LINUX
-
-#include <cstdlib>
-
-#include <catch2/catch_session.hpp>
-
-#else
-
 #include "cmd_catch2.h"
 #include "esp_console.h"
-
-#endif
 
 void handle_contract_violation(const std::contracts::contract_violation& /* violation */) noexcept {
     std::abort();
 }
 
 extern "C" void app_main(void) {
-#if CONFIG_IDF_TARGET_LINUX
-    std::exit(Catch::Session{}.run());
-#else
     esp_console_repl_t* repl = nullptr;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_config.prompt = "esp-platform>";
@@ -50,5 +37,4 @@ extern "C" void app_main(void) {
 #endif
 
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
-#endif
 }

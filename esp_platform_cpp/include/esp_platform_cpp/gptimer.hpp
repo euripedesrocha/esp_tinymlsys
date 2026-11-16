@@ -23,6 +23,7 @@
 #include <freertos/FreeRTOS.h>
 
 #include "esp_freertos_cpp/critical_section.hpp"
+#include "esp_platform_cpp/resource.hpp"
 
 namespace esp::platform {
 
@@ -34,7 +35,9 @@ concept gptimer_alarm_handler =
     };
 
 /** Owns one hardware GPTimer. Its ISR retains the owner's stable address. */
-class gptimer {
+class gptimer : private resource<gptimer_new_timer, gptimer_del_timer> {
+    using base = resource<gptimer_new_timer, gptimer_del_timer>;
+
     struct alarm_handler {
         void* state = nullptr;
         bool (*invoke)(void*, const gptimer_alarm_event_data_t&) noexcept = nullptr;
@@ -89,7 +92,6 @@ private:
     static bool on_alarm(gptimer_handle_t timer, const gptimer_alarm_event_data_t* event,
                          void* state) noexcept;
 
-    gptimer_handle_t handle_ = nullptr;
     std::uint32_t resolution_hz_ = 0;
     mutable esp::freertos::spinlock mutex_;
     alarm_handler handler_;

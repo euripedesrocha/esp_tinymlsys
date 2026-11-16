@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Euripedes Rocha
+# SPDX-License-Identifier: Apache-2.0
+
+dependencies:
+  idf: ">=6.0"
+  espressif/catch2: "^3.7.0"
+  esp_freertos_cpp:
+    version: "*"
+    override_path: ../../../../esp_freertos_cpp
+  esp_platform_cpp:
+    version: "*"
+    override_path: ../../..

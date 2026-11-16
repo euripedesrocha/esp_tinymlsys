@@ -4,9 +4,6 @@ choice PLATFORM_TEST_PROFILE
     default PLATFORM_TEST_EMULATOR
 config PLATFORM_TEST_EMULATOR
     bool "Native emulator tests"
-config PLATFORM_TEST_FAULTS
-    bool "Isolated acquisition fault injection"
-    depends on SOC_I2C_SUPPORTED
 config PLATFORM_TEST_HARDWARE
     bool "Read-only XIAOML checks and native GPTimer tests"
     depends on IDF_TARGET_ESP32S3

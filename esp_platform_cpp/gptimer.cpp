@@ -14,8 +14,9 @@ namespace esp::platform {
 namespace {
 
 auto driver_result(esp_err_t result) noexcept -> std::expected<void, esp_err_t> {
-    if (result != ESP_OK)
+    if (result != ESP_OK) {
         return std::unexpected(result);
+    }
     return {};
 }
 
@@ -30,27 +31,21 @@ gptimer::gptimer()
           .flags = {},
       }) {}
 
-gptimer::gptimer(const gptimer_config_t& configuration) {
-    const auto created = gptimer_new_timer(&configuration, &handle_);
-    contract_assert(created == ESP_OK);
+gptimer::gptimer(const gptimer_config_t& configuration) : base(&configuration) {
     const gptimer_event_callbacks_t callbacks{.on_alarm = on_alarm};
-    const auto registered = gptimer_register_event_callbacks(handle_, &callbacks, this);
-    contract_assert(registered == ESP_OK);
-    const auto queried = gptimer_get_resolution(handle_, &resolution_hz_);
-    contract_assert(queried == ESP_OK);
+    detail::check_resource_result<gptimer_register_event_callbacks>(
+        base::invoke(gptimer_register_event_callbacks, &callbacks, this));
+    detail::check_resource_result<gptimer_get_resolution>(
+        base::invoke(gptimer_get_resolution, &resolution_hz_));
     contract_assert(resolution_hz_ > 0);
-    const auto enabled = gptimer_enable(handle_);
-    contract_assert(enabled == ESP_OK);
+    detail::check_resource_result<gptimer_enable>(base::invoke(gptimer_enable));
 }
 
 gptimer::~gptimer() {
-    contract_assert(!xPortInIsrContext());
     const auto joined = stop_and_join();
     contract_assert(joined.has_value());
-    const auto disabled = gptimer_disable(handle_);
-    contract_assert(disabled == ESP_OK);
-    const auto deleted = gptimer_del_timer(handle_);
-    contract_assert(deleted == ESP_OK);
+    detail::log_resource_result<gptimer_disable>(base::invoke(gptimer_disable));
+    // The base releases the stopped native timer after the wrapper's members.
 }
 
 auto gptimer::max_count() noexcept -> std::uint64_t {
@@ -76,7 +71,7 @@ auto gptimer::ticks_for(std::chrono::nanoseconds duration) const noexcept -> std
 auto gptimer::start() noexcept -> std::expected<void, esp_err_t> {
     std::lock_guard guard{mutex_};
     contract_assert(!joining_);
-    const auto result = gptimer_start(handle_);
+    const auto result = base::invoke(gptimer_start);
     if (result == ESP_OK) {
         running_ = true;
         callbacks_joined_ = false;
@@ -86,27 +81,30 @@ auto gptimer::start() noexcept -> std::expected<void, esp_err_t> {
 
 auto gptimer::stop() noexcept -> std::expected<void, esp_err_t> {
     std::lock_guard guard{mutex_};
-    const auto result = gptimer_stop(handle_);
-    if (result == ESP_OK)
+    const auto result = base::invoke(gptimer_stop);
+    if (result == ESP_OK) {
         running_ = false;
+    }
     return driver_result(result);
 }
 
 auto gptimer::count() const noexcept -> std::expected<std::uint64_t, esp_err_t> {
     std::lock_guard guard{mutex_};
     std::uint64_t value = 0;
-    const auto result = gptimer_get_raw_count(handle_, &value);
-    if (result != ESP_OK)
+    const auto result = base::invoke(gptimer_get_raw_count, &value);
+    if (result != ESP_OK) {
         return std::unexpected(result);
+    }
     return value;
 }
 
 auto gptimer::set_count(std::uint64_t value) noexcept -> std::expected<void, esp_err_t> {
     contract_assert(value <= max_count());
     std::lock_guard guard{mutex_};
-    const auto result = gptimer_set_raw_count(handle_, value);
-    if (result == ESP_OK)
+    const auto result = base::invoke(gptimer_set_raw_count, value);
+    if (result == ESP_OK) {
         callbacks_joined_ = false;
+    }
     return driver_result(result);
 }
 
@@ -115,7 +113,7 @@ auto gptimer::set_alarm(const gptimer_alarm_config_t& alarm) noexcept
     contract_assert(alarm.alarm_count <= max_count());
     contract_assert(alarm.reload_count <= max_count());
     std::lock_guard guard{mutex_};
-    const auto result = gptimer_set_alarm_action(handle_, &alarm);
+    const auto result = base::invoke(gptimer_set_alarm_action, &alarm);
     if (result == ESP_OK) {
         callbacks_joined_ = false;
     }
@@ -124,7 +122,7 @@ auto gptimer::set_alarm(const gptimer_alarm_config_t& alarm) noexcept
 
 auto gptimer::clear_alarm() noexcept -> std::expected<void, esp_err_t> {
     std::lock_guard guard{mutex_};
-    const auto result = gptimer_set_alarm_action(handle_, nullptr);
+    const auto result = base::invoke(gptimer_set_alarm_action, nullptr);
     return driver_result(result);
 }
 
@@ -133,7 +131,7 @@ auto gptimer::stop_and_join() noexcept -> std::expected<void, esp_err_t> {
     {
         std::lock_guard guard{mutex_};
         contract_assert(!joining_);
-        const auto result = gptimer_stop(handle_);
+        const auto result = base::invoke(gptimer_stop);
         if (result != ESP_OK) {
             return std::unexpected(result);
         }

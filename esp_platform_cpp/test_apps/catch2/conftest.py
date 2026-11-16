@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import logging
+import os
+import shutil
+import sys
 import subprocess
 from pathlib import Path
 
@@ -14,27 +17,24 @@ def pytest_addoption(parser):
     if not getattr(parser, "_esp_idf_options_registered", False):
         group.addoption(
             "--run-on", choices=("emulator", "host", "target"), default="emulator",
-            help="Execution mode; this app supports emulator and target",
+            help="Execution mode: host unit tests, emulator integration, or attached target",
         )
         parser._esp_idf_options_registered = True
     group.addoption(
-        "--suite", choices=("core", "faults", "hardware"), default=None,
-        help="Test profile; defaults to core and faults on emulator, hardware on target",
+        "--suite", choices=("unit", "core", "hardware"), default=None,
+        help="Test profile; defaults to unit on host, core on emulator, hardware on target",
     )
 
 
 def selected_suites(config):
     mode = config.getoption("run_on")
     suite = config.getoption("suite")
-    if mode == "host":
-        raise pytest.UsageError("The native platform app has no host peripheral emulation")
-    if suite and suite not in ("core", "faults", "hardware"):
-        raise pytest.UsageError(f"Suite {suite} is not a platform suite")
-    suites = [suite] if suite else (["core", "faults"] if mode == "emulator" else ["hardware"])
-    if mode == "target" and suites != ["hardware"]:
-        raise pytest.UsageError("Target runs require --suite hardware")
-    if mode == "emulator" and "hardware" in suites:
-        raise pytest.UsageError("Hardware suite requires --run-on target")
+    expected = {"host": "unit", "emulator": "core", "target": "hardware"}[mode]
+    if suite and suite != expected:
+        raise pytest.UsageError(f"--run-on {mode} requires --suite {expected}")
+    suites = [expected]
+    if mode == "host" and config.getoption("target") not in (None, "linux"):
+        raise pytest.UsageError("Host tests require --target linux")
     if mode == "emulator" and "core" in suites and config.getoption("target") not in (None, "esp32s3"):
         raise pytest.UsageError("The simulated register device currently requires esp32s3; other chips support build-only validation")
     if mode == "target" and config.getoption("target") not in (None, "esp32s3"):
@@ -65,13 +65,16 @@ def pytest_generate_tests(metafunc):
     if "suite" in metafunc.fixturenames:
         metafunc.parametrize("suite", selected_suites(metafunc.config), indirect=True, scope="session")
     if "target" in metafunc.fixturenames:
-        chip = metafunc.config.getoption("target") or "esp32s3"
+        mode = metafunc.config.getoption("run_on")
+        chip = metafunc.config.getoption("target") or ("linux" if mode == "host" else "esp32s3")
         metafunc.parametrize("target", [chip], indirect=True, scope="session")
 
 
 @pytest.fixture(scope="session")
-def app_path(pytestconfig):
-    return str(Path(pytestconfig.getoption("app_path") or Path(__file__).parent).resolve())
+def app_path(pytestconfig, run_on):
+    native = Path(__file__).parent
+    default = native.parent / "host" if run_on == "host" else native
+    return str(Path(pytestconfig.getoption("app_path") or default).resolve())
 
 
 @pytest.fixture(scope="session")
@@ -88,8 +91,11 @@ def build_dir(pytestconfig, app_path, target, suite):
     chip_profile = app / f"sdkconfig.ci.{target}"
     if chip_profile.is_file():
         defaults.append(chip_profile)
-    defaults.append(app / f"sdkconfig.suite.{profile}")
+    if target != "linux":
+        defaults.append(app / f"sdkconfig.suite.{profile}")
     command = ["idf.py"]
+    if target == "linux":
+        command.append("--preview")
     command.extend(
         [
             "-C",
@@ -101,8 +107,18 @@ def build_dir(pytestconfig, app_path, target, suite):
             f"-DSDKCONFIG_DEFAULTS={';'.join(map(str, defaults))}",
         ]
     )
+    if target == "linux":
+        cxx = os.environ.get("CXX") or shutil.which("g++-16")
+        if cxx:
+            command.append(f"-DCMAKE_CXX_COMPILER={cxx}")
+        cc = os.environ.get("CC")
+        if not cc and sys.platform == "darwin":
+            cc = shutil.which("clang", path=os.defpath)
+        if cc:
+            command.extend([f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_ASM_COMPILER={cc}"])
     command.append("build")
-    command.extend(["merge-bin", "-o", str(build / "merged-binary.bin")])
+    if target != "linux":
+        command.extend(["merge-bin", "-o", str(build / "merged-binary.bin")])
     stamp = build / "platform-test-profile"
     if stamp.exists() and stamp.read_text().strip() != f"{target}:{profile}":
         raise pytest.UsageError("Build directory belongs to a different target/profile; use a separate directory")
@@ -118,7 +134,7 @@ def build_dir(pytestconfig, app_path, target, suite):
         )
     expected = {
         "core": "CONFIG_PLATFORM_TEST_EMULATOR=y",
-        "faults": "CONFIG_PLATFORM_TEST_FAULTS=y",
+        "unit": "CONFIG_IDF_TARGET_LINUX=y",
         "hardware": "CONFIG_PLATFORM_TEST_HARDWARE=y",
     }[profile]
     if expected not in (build / "sdkconfig").read_text().splitlines():

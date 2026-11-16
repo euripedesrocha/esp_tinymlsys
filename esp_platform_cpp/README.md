@@ -15,11 +15,12 @@ synchronous byte-span transfers.
 ## Requirements
 
 - ESP-IDF 6.0 or newer and a target supporting the peripherals used.
-- A C++26 compiler supporting `-fcontracts`. The component enables this flag.
+- A C++26 compiler supporting `-fcontracts` and `-freflection`. The component
+  enables both flags.
 - The `esp_freertos_cpp` component.
 - `CONFIG_GPTIMER_ISR_CACHE_SAFE` disabled when using the GPTimer wrapper.
-- `CONFIG_COMPILER_CXX_EXCEPTIONS=y` is required to build the event wrappers
-  and, on targets with I2C support, the I2C wrapper.
+- `CONFIG_COMPILER_CXX_EXCEPTIONS=y` is required because resource acquisition
+  reports IDF failures by throwing `std::system_error`.
 - The event wrappers depend on ESP-IDF's `esp_event` component.
 
 ## Add to an application
@@ -44,7 +45,8 @@ idf_component_register(SRCS "main.cpp" REQUIRES esp_platform_cpp)
 ```
 
 Include `esp_platform_cpp/gptimer.hpp` to use the timer. Build with
-`idf.py build`; the component supplies its C++26 and contract compiler flags.
+`idf.py build`; the component supplies its C++26, contract, and reflection
+compiler flags.
 The application must define `handle_contract_violation` for contract failures.
 See [native GPTimer tests](test_apps/catch2/main/test_gptimer.cpp) for wrapper
 usage and the [test-app README](test_apps/catch2/README.md) for build and run
@@ -67,9 +69,13 @@ configuration, the timer uses the default clock source and counts up at 1 MHz.
 | `stop_and_join()`                                     | Stop counting and wait for pending or executing callbacks to finish.                   |
 
 Driver operations return `std::expected` with an `esp_err_t` error. Check the
-result before using its value or assuming the operation succeeded. Resource
-creation and cleanup failures are checked through contracts and invoke the
-application's contract-violation handler.
+result before using its value or assuming the operation succeeded. Timer
+creation and setup failures throw `std::system_error` with the IDF error code;
+if setup fails after acquiring the handle, construction unwinds and releases
+it. GPTimer operations still require the application's contract-violation
+handler for contract failures. Destruction first calls `stop_and_join()` (a
+failure violates its contract), then disables the timer and logs a disable
+error before releasing the native handle.
 
 ## Ownership and callback lifetime
 
@@ -107,9 +113,11 @@ device, construction throws `std::system_error`. These exceptions carry an
 `make_error_code(esp_err_t)` creates codes in the same category. The category's
 messages use `esp_err_to_name`.
 
-The wrappers are noncopyable and nonmovable. Keep the bus alive longer than all
-devices created from it. Construct and destroy resources and perform synchronous
-transfers from task context.
+The bus and device wrappers are noncopyable but movable. Moving transfers the
+same native handle and leaves the source wrapper empty; references to the C++
+wrapper remain bound to the source object. Keep the bus alive longer than all
+devices created from it. Construct and destroy resources and perform
+synchronous transfers from task context.
 
 Native resource deletion errors are logged with `ESP_LOGE`; destruction
 continues after the error.
@@ -133,11 +141,12 @@ registration. To own a native custom event loop, pass an
 must be positive. Construct and destroy the loop from task context. Set `task_name`
 to `nullptr` for manual dispatch, or provide a task name, priority, stack size,
 and core ID for a dedicated task. IDF borrows the configuration's `task_name`
-pointer, so its storage must outlive the loop. The noncopyable, nonmovable loop
-owns its native handle and dispatch resources; it must outlive all registrations
-and other users of that handle. Its constrained `invoke` forwards an action and
-arguments to the native handle, which remains borrowed by the action. Follow the
-action's execution-context and argument-lifetime requirements.
+pointer, so its storage must outlive the loop. The noncopyable, movable loop
+owns its native handle and dispatch resources; moving it transfers the same
+native handle and leaves the source empty. The loop must outlive all
+registrations and other users of that handle. Its constrained `invoke` forwards
+an action and arguments to the native handle, which remains borrowed by the
+action. Follow the action's execution-context and argument-lifetime requirements.
 
 Loop creation throws `std::system_error` on an IDF error, using the component's
 `esp::platform::idf_category()` error category. Native loop deletion errors are
@@ -149,8 +158,37 @@ borrowed custom loop. The registration owns the native handler instance; the loo
 state are borrowed and must remain valid through callback execution. Construct
 and destroy registrations from task context. Destroy registrations outside
 their callback when releasing callback state, so native unregistration can join
-running callbacks. Registration construction throws `std::system_error` if IDF
-registration fails. Unregistration errors are logged, and cleanup continues.
+running callbacks. Registrations are noncopyable but movable; moving transfers
+the owned registration. Registration construction throws `std::system_error`
+if IDF registration fails. Unregistration errors are logged, and cleanup
+continues.
 
 See [event registration tests](test_apps/catch2/main/test_event_registration.cpp)
 for default and custom loop usage.
+
+## Reflected resource ownership
+
+Include `esp_platform_cpp/resource.hpp` to define an owning
+`esp::platform::resource<Create, Destroy>`, passing the native functions
+directly as template arguments. Their native function signatures must be
+inspectable, and the create and destroy calls must be valid for the creation
+arguments and inferred handle. The destroyer must take one pointer handle and
+return `void` or `esp_err_t`. The creator must either return that handle or
+return `esp_err_t` and have one intended matching handle output parameter,
+which may appear among its inputs. For a status-returning creator, supply the
+other inputs in declaration order with the output omitted. Reflection inspects
+the signatures to infer the handle and adapt the calls. Choose a suitable
+create/destroy pair; for native functions with other signatures, write a
+custom RAII wrapper.
+
+The wrapper is noncopyable but movable, owns the handle, and treats a null
+handle from a direct-return creator as empty. Moving transfers the same native
+handle and leaves the source wrapper empty. Creator status failures throw
+`std::system_error` with the creator name and `idf_category()`; cleanup errors
+are logged and destruction continues. `operator bool` reports handle validity.
+`invoke` requires a valid resource and calls a constrained action with a
+borrowed handle and forwarded arguments. The action must preserve resource
+ownership and follow the native API's execution-context and lifetime rules.
+The I2C and event-loop wrappers use this facility for native handle ownership.
+See [resource tests](test_apps/host/main/test_resource.cpp) for creator forms
+and invocation examples.
