@@ -456,17 +456,15 @@ private:
 public:
     constexpr auto
     connect(execution::detail::receiver_for_sender<sender> auto receiver) && noexcept(
-        std::is_nothrow_move_constructible_v<Sender> &&
-        std::is_nothrow_move_constructible_v<Control> &&
-        std::is_nothrow_move_constructible_v<decltype(receiver)>) {
+        noexcept(operation<decltype(receiver)>{std::move(source_), std::move(receiver),
+                                               std::move(control_)})) {
         return operation<decltype(receiver)>{std::move(source_), std::move(receiver),
                                              std::move(control_)};
     }
 
-    constexpr auto connect(execution::detail::receiver_for_sender<sender> auto receiver)
-        const& noexcept(std::is_nothrow_copy_constructible_v<Sender> &&
-                        std::is_nothrow_copy_constructible_v<Control> &&
-                        std::is_nothrow_move_constructible_v<decltype(receiver)>)
+    constexpr auto
+    connect(execution::detail::receiver_for_sender<sender> auto receiver) const& noexcept(
+        noexcept(operation<decltype(receiver)>{source_, std::move(receiver), control_}))
         requires std::copy_constructible<Sender> && std::copy_constructible<Control>
     {
         return operation<decltype(receiver)>{source_, std::move(receiver), control_};

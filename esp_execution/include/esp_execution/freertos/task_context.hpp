@@ -167,10 +167,8 @@ public:
 
             [[nodiscard]] auto
             connect(execution::detail::receiver_for_sender<schedule_sender> auto&& receiver) const
-                noexcept(std::is_nothrow_copy_constructible_v<submission_policy> &&
-                         std::is_nothrow_constructible_v<std::decay_t<decltype(receiver)>,
-                                                         decltype(receiver)> &&
-                         std::is_nothrow_move_constructible_v<std::decay_t<decltype(receiver)>>) {
+                noexcept(noexcept(operation<std::decay_t<decltype(receiver)>>{
+                    *context_, policy_, std::forward<decltype(receiver)>(receiver)})) {
                 using receiver_type = std::decay_t<decltype(receiver)>;
                 return operation<receiver_type>{*context_, policy_,
                                                 std::forward<decltype(receiver)>(receiver)};

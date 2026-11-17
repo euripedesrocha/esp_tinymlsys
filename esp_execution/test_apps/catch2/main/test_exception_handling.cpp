@@ -40,8 +40,9 @@ struct retained_input {
     bool fail_copy;
     retained_input(int& count, bool fail) : live(&count), fail_copy(fail) { ++*live; }
     retained_input(const retained_input& other) : live(other.live), fail_copy(other.fail_copy) {
-        if (fail_copy)
+        if (fail_copy) {
             throw failure{1};
+        }
         ++*live;
     }
     ~retained_input() { --*live; }
@@ -66,9 +67,36 @@ struct connection_sender {
     };
     auto connect(execution::receiver auto receiver) const {
         ++*connections;
-        if (fail && *connections == fail_at)
+        if (fail && *connections == fail_at) {
             throw failure{3};
+        }
         return operation<decltype(receiver)>{std::move(receiver), starts};
+    }
+};
+
+// Copying this sender is safe; moving its copy into an operation may fail.
+struct move_failing_sender {
+    using sender_concept = execution::sender_tag;
+    template <class Env>
+    using completion_signatures = execution::completion_signatures<execution::set_value_t()>;
+
+    bool* fail_move;
+    explicit move_failing_sender(bool& fail) noexcept : fail_move(&fail) {}
+    move_failing_sender(const move_failing_sender&) noexcept = default;
+    move_failing_sender(move_failing_sender&& other) : fail_move(other.fail_move) {
+        if (*fail_move) {
+            throw failure{7};
+        }
+    }
+
+    template <class Receiver> struct operation {
+        using operation_state_concept = execution::operation_state_tag;
+        Receiver receiver;
+        void start() & noexcept { execution::set_value(std::move(receiver)); }
+    };
+
+    auto connect(execution::receiver auto receiver) const noexcept {
+        return operation<decltype(receiver)>{std::move(receiver)};
     }
 };
 
@@ -80,13 +108,15 @@ struct throwing_storage_callable {
         : fail_copy(&copy), fail_move(&move) {}
     throwing_storage_callable(const throwing_storage_callable& other)
         : fail_copy(other.fail_copy), fail_move(other.fail_move) {
-        if (*fail_copy)
+        if (*fail_copy) {
             throw failure{4};
+        }
     }
     throwing_storage_callable(throwing_storage_callable&& other)
         : fail_copy(other.fail_copy), fail_move(other.fail_move) {
-        if (*fail_move)
+        if (*fail_move) {
             throw failure{5};
+        }
     }
     int operator()(auto&&...) && noexcept { return 42; }
 };
@@ -116,10 +146,11 @@ void check_callable_storage(auto adaptor, execution::sender auto source) {
             REQUIRE(completion.value == 42);
         }
     };
-    if (copy)
+    if (copy) {
         check_connection(std::as_const(work));
-    else
+    } else {
         check_connection(std::move(work));
+    }
     REQUIRE(completion.errors == 0);
     REQUIRE(completion.stopped == 0);
 }
@@ -130,8 +161,9 @@ struct throwing_copy_receiver : result_receiver {
         : result_receiver{&completion}, fail_copy(&fail) {}
     throwing_copy_receiver(const throwing_copy_receiver& other)
         : result_receiver(other), fail_copy(other.fail_copy) {
-        if (*fail_copy)
+        if (*fail_copy) {
             throw failure{6};
+        }
     }
     throwing_copy_receiver(throwing_copy_receiver&&) noexcept = default;
 };
@@ -180,8 +212,9 @@ struct environment_connection_sender {
     auto connect(execution::receiver auto receiver) const
         noexcept(std::is_reference_v<execution::env_of_t<decltype(receiver)>>) {
         if constexpr (!std::is_reference_v<execution::env_of_t<decltype(receiver)>>) {
-            if (fail)
+            if (fail) {
                 throw failure{7};
+            }
         }
         return operation<decltype(receiver)>{std::move(receiver)};
     }
@@ -211,9 +244,9 @@ template <class Env> void check_connection_environment() {
     REQUIRE(completion.values == 0);
     REQUIRE(completion.errors == 0);
     execution::start(operation);
-    if (!std::is_reference_v<Env> && fail)
+    if (!std::is_reference_v<Env> && fail) {
         check_exception(completion, 7);
-    else {
+    } else {
         REQUIRE(completion.values == 1);
         REQUIRE(completion.value == 42);
         REQUIRE(completion.errors == 0);
@@ -242,6 +275,27 @@ TEST_CASE("initial connection may copy a nonthrowing movable receiver", "[connec
                             execution::let_value([]() noexcept { return execution::just(42); }));
     }
     SECTION("repeat_n") { check_receiver_copy(execution::ext::repeat_n(execution::just(), 1)); }
+}
+
+TEST_CASE("Connecting a copied repeat sender propagates failures while moving it into storage",
+          "[repeat][connect][exceptions]") {
+    bool fail_move = false;
+    const auto work = execution::ext::repeat_n(move_failing_sender{fail_move}, 1);
+    result completion;
+    STATIC_REQUIRE_FALSE(noexcept(execution::connect(work, result_receiver{&completion})));
+
+    SECTION("the copied sender is moved successfully") {
+        auto operation = execution::connect(work, result_receiver{&completion});
+        execution::start(operation);
+        CHECK(completion.values == 1);
+        CHECK(completion.errors == 0);
+    }
+    SECTION("moving the copied sender throws") {
+        fail_move = true;
+        REQUIRE_THROWS_AS(execution::connect(work, result_receiver{&completion}), failure);
+        CHECK(completion.values == 0);
+        CHECK(completion.errors == 0);
+    }
 }
 
 TEST_CASE("dependent connection guarantees use the exact receiver environment",
