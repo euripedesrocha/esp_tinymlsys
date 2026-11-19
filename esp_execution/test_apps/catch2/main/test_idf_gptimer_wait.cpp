@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <tuple>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -14,9 +15,16 @@
 #include "esp_freertos_cpp_test/support.hpp"
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_execution/idf/gptimer_context.hpp"
+#include "esp_platform_cpp/gptimer.hpp"
 #include "esp_execution_test/freertos.hpp"
 
 namespace {
+template <class Handler>
+bool dispatch_alarm(gptimer_handle_t, const gptimer_alarm_event_data_t* event,
+                    void* context) noexcept {
+    return (*static_cast<Handler*>(context))(*event);
+}
+
 namespace execution = esp::execution;
 using esp::freertos::binary_semaphore;
 using esp_execution_test::wait_support::deferred_sender;
@@ -27,6 +35,7 @@ using esp_freertos_cpp_test::release;
 using esp_freertos_cpp_test::wait_for_completion;
 using execution::freertos::wait;
 using namespace std::chrono_literals;
+
 } // namespace
 
 #if !CONFIG_FREERTOS_UNICORE
@@ -38,14 +47,18 @@ TEST_CASE("GPTimer wait can destroy its state while ISR completion returns on th
         CAPTURE(iteration);
         const auto result = esp_execution_test::wait_support::complete_on_other_core(
             stopped, [](const auto& complete) {
-                esp::platform::gptimer timer;
                 binary_semaphore callback_done;
-                const auto handler = [&](const gptimer_alarm_event_data_t&) noexcept -> bool {
+                auto handler = [&](const gptimer_alarm_event_data_t&) noexcept -> bool {
                     complete();
                     esp_freertos_cpp_test::notify_completion(callback_done);
                     return false;
                 };
-                timer.set_alarm_handler(handler);
+                esp::platform::gptimer timer{gptimer_config_t{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                                              .direction = GPTIMER_COUNT_UP,
+                                                              .resolution_hz = 1'000'000,
+                                                              .intr_priority = 0,
+                                                              .flags = {}},
+                                             dispatch_alarm<decltype(handler)>, &handler};
                 const gptimer_alarm_config_t alarm{
                     .alarm_count = timer.ticks_for(100us), .reload_count = 0, .flags = {}};
                 const auto armed = timer.set_alarm(alarm);
@@ -53,9 +66,8 @@ TEST_CASE("GPTimer wait can destroy its state while ISR completion returns on th
                 const auto started = timer.start();
                 contract_assert(started.has_value());
                 wait_for_completion(callback_done);
-                const auto joined = timer.stop_and_join();
-                contract_assert(joined.has_value());
-                timer.clear_alarm_handler();
+                const auto stopped = timer.stop();
+                contract_assert(stopped.has_value());
             });
         REQUIRE(result.waiter_core == 0);
         REQUIRE(result.completion_core == 1);
@@ -108,7 +120,6 @@ TEST_CASE("FreeRTOS wait yields from the ISR to the higher-priority waiting task
         [](void* argument) {
             auto& result = *static_cast<probe*>(argument);
             {
-                esp::platform::gptimer timer;
                 for (unsigned attempt = 0; attempt < 64 && result.observations < 8; ++attempt) {
                     pending_completion pending;
                     binary_semaphore waiter_done;
@@ -131,16 +142,23 @@ TEST_CASE("FreeRTOS wait yields from the ISR to the higher-priority waiting task
                             vTaskSuspend(nullptr);
                         },
                         "irq_waiter", 4096, &state, tskIDLE_PRIORITY + 3, &waiter, result.core);
-                    if (created != pdPASS)
+                    if (created != pdPASS) {
                         std::abort();
+                    }
                     wait_for_completion(pending.ready);
                     wait_until_blocked(waiter);
-                    const auto handler = [&](const gptimer_alarm_event_data_t&) noexcept -> bool {
+                    auto handler = [&](const gptimer_alarm_event_data_t&) noexcept -> bool {
                         pending.complete(pending.operation);
                         alarm_fired.store(true);
                         return false; // wait's internal receiver requests the ISR yield.
                     };
-                    timer.set_alarm_handler(handler);
+                    esp::platform::gptimer timer{
+                        gptimer_config_t{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                         .direction = GPTIMER_COUNT_UP,
+                                         .resolution_hz = 1'000'000,
+                                         .intr_priority = 0,
+                                         .flags = {}},
+                        dispatch_alarm<decltype(handler)>, &handler};
                     const auto reset = timer.set_count(0);
                     contract_assert(reset.has_value());
                     const gptimer_alarm_config_t alarm{
@@ -154,17 +172,17 @@ TEST_CASE("FreeRTOS wait yields from the ISR to the higher-priority waiting task
                     const auto started = timer.start();
                     contract_assert(started.has_value());
                     while (!alarm_fired.load()) {
-                        if (esp_timer_get_time() - started_at >= 1'000'000)
+                        if (esp_timer_get_time() - started_at >= 1'000'000) {
                             std::abort();
+                        }
                     }
                     const auto ran_before_resume = resumed.load();
                     if (xTaskGetTickCount() == tick) {
                         ++result.observations;
                         result.yielded &= ran_before_resume;
                     }
-                    const auto joined = timer.stop_and_join();
-                    contract_assert(joined.has_value());
-                    timer.clear_alarm_handler();
+                    const auto stopped = timer.stop();
+                    contract_assert(stopped.has_value());
                     wait_for_completion(waiter_done);
                     join_suspended_task(waiter);
                     result.values_correct &= state.valid && pending.destroyed.load();

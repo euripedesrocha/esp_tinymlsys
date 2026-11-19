@@ -14,6 +14,12 @@
 #include "esp_platform_cpp/gptimer.hpp"
 
 namespace {
+template <class Handler>
+bool dispatch_alarm(gptimer_handle_t, const gptimer_alarm_event_data_t* event,
+                    void* context) noexcept {
+    return (*static_cast<Handler*>(context))(*event);
+}
+
 using esp::freertos::binary_semaphore;
 using esp::platform::gptimer;
 using namespace std::chrono_literals;
@@ -58,7 +64,7 @@ TEST_CASE("GPTimer preserves the native counting direction", "[idf][gptimer]") {
     REQUIRE(timer.set_count(initial).has_value());
     REQUIRE(timer.start().has_value());
     vTaskDelay(TickType_t{1});
-    REQUIRE(timer.stop_and_join().has_value());
+    REQUIRE(timer.stop().has_value());
     const auto current = timer.count();
     REQUIRE(current.has_value());
     REQUIRE(*current < initial);
@@ -77,12 +83,12 @@ TEST_CASE("GPTimer preserves driver alarm configuration errors", "[idf][gptimer]
     REQUIRE(timer.clear_alarm().has_value());
 }
 
-TEST_CASE("GPTimer joins a periodic handler and can reuse the counter", "[idf][gptimer][handler]") {
+TEST_CASE("GPTimer native teardown precedes release of periodic callback state",
+          "[idf][gptimer][handler][teardown]") {
     binary_semaphore done;
     std::atomic_uint calls = 0;
     std::atomic_bool correct_event = true;
-    // Deliberately const: binding borrows the callable with its original cv qualification.
-    const auto handler = [&](const gptimer_alarm_event_data_t& event) noexcept -> bool {
+    auto handler = [&](const gptimer_alarm_event_data_t& event) noexcept -> bool {
         if (!xPortInIsrContext() || event.alarm_value != 1000) {
             correct_event.store(false);
         }
@@ -93,31 +99,24 @@ TEST_CASE("GPTimer joins a periodic handler and can reuse the counter", "[idf][g
         }
         return false;
     };
-    gptimer timer;
-    timer.set_alarm_handler(handler);
-    const gptimer_alarm_config_t periodic{
-        .alarm_count = 1000, .reload_count = 0, .flags = {.auto_reload_on_alarm = true}};
-    REQUIRE(timer.set_alarm(periodic).has_value());
-    REQUIRE(timer.start().has_value());
-    wait_for_completion(done);
-    REQUIRE(timer.stop_and_join().has_value());
-    const auto calls_at_stop = calls.load();
+    {
+        gptimer timer{gptimer_config_t{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                       .direction = GPTIMER_COUNT_UP,
+                                       .resolution_hz = 1'000'000,
+                                       .intr_priority = 0,
+                                       .flags = {}},
+                      dispatch_alarm<decltype(handler)>, &handler};
+        const gptimer_alarm_config_t periodic{
+            .alarm_count = 1000, .reload_count = 0, .flags = {.auto_reload_on_alarm = true}};
+        REQUIRE(timer.set_alarm(periodic));
+        REQUIRE(timer.start());
+        wait_for_completion(done);
+    }
+    const auto calls_at_destruction = calls.load();
     vTaskDelay(TickType_t{2});
-    REQUIRE(calls.load() == calls_at_stop);
-    REQUIRE(calls_at_stop >= 1);
+    REQUIRE(calls.load() == calls_at_destruction);
+    REQUIRE(calls_at_destruction >= 1);
     REQUIRE(correct_event.load());
-
-    timer.clear_alarm_handler();
-    REQUIRE(timer.clear_alarm().has_value());
-    REQUIRE(timer.set_count(0).has_value());
-    REQUIRE(timer.start().has_value());
-    vTaskDelay(TickType_t{1});
-    REQUIRE(timer.stop().has_value());
-    REQUIRE(timer.stop_and_join().has_value());
-    const auto count = timer.count();
-    REQUIRE(count.has_value());
-    REQUIRE(*count > 0);
-    REQUIRE(calls.load() == calls_at_stop);
 }
 
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
@@ -133,7 +132,6 @@ TEST_CASE("GPTimer joins a periodic handler and can reuse the counter", "[idf][g
 #include <optional>
 
 #include <catch2/catch_test_macros.hpp>
-#include <esp_ipc.h>
 #include <esp_timer.h>
 
 #include "esp_platform_cpp/gptimer.hpp"
@@ -185,29 +183,27 @@ void require_success(std::expected<void, esp_err_t> result) {
 
 struct observation {
     bool scenario_ready = false;
-    bool join_waited = false;
-    bool join_succeeded = false;
+    bool teardown_waited = false;
     bool callback_finished_at_return = false;
     bool callback_was_remote_isr = false;
-    unsigned original_calls = 0;
-    unsigned replacement_calls = 0;
+    unsigned callback_calls = 0;
+    unsigned calls_after_teardown = 0;
 };
 
 struct fixture {
     callback_phase phase;
     binary_semaphore ready{};
     binary_semaphore mask_request{};
-    binary_semaphore join_request{};
-    binary_semaphore joined{};
+    binary_semaphore destroy_request{};
+    binary_semaphore destroyed{};
     std::atomic_bool interrupts_masked = false;
     std::atomic_bool callback_entered = false;
     std::atomic_bool callback_finished = false;
     std::atomic_bool gate_open = false;
-    std::atomic_bool join_called = false;
-    std::atomic_bool join_returned = false;
+    std::atomic_bool destroy_called = false;
+    std::atomic_bool destroy_returned = false;
     std::atomic_uint calls = 0;
     bool remote_isr = false;
-    bool join_succeeded = false;
     bool finished_at_return = false;
     portMUX_TYPE interrupt_mask = portMUX_INITIALIZER_UNLOCKED;
     std::optional<gptimer> timer{};
@@ -230,8 +226,8 @@ void initialize_on_interrupt_core(void* argument) {
                                          .direction = GPTIMER_COUNT_UP,
                                          .resolution_hz = 1'000'000,
                                          .intr_priority = 1,
-                                         .flags = {}});
-    state.timer->set_alarm_handler(state);
+                                         .flags = {}},
+                        dispatch_alarm<fixture>, &state);
     release(state.ready);
 
     if (state.phase == callback_phase::pending) {
@@ -244,18 +240,18 @@ void initialize_on_interrupt_core(void* argument) {
     vTaskSuspend(nullptr);
 }
 
-void join_on_controller_core(void* argument) {
+void destroy_on_controller_core(void* argument) {
     auto& state = *static_cast<fixture*>(argument);
-    wait_for_completion(state.join_request);
-    state.join_called.store(true);
-    state.join_succeeded = state.timer->stop_and_join().has_value();
+    wait_for_completion(state.destroy_request);
+    state.destroy_called.store(true);
+    state.timer.reset();
     state.finished_at_return = state.callback_finished.load();
-    state.join_returned.store(true);
-    release(state.joined);
+    state.destroy_returned.store(true);
+    release(state.destroyed);
     vTaskSuspend(nullptr);
 }
 
-auto exercise_remote_join(callback_phase phase) -> observation {
+auto exercise_remote_teardown(callback_phase phase) -> observation {
     fixture state{.phase = phase};
     TaskHandle_t initializer = nullptr;
     const auto initialized =
@@ -266,10 +262,10 @@ auto exercise_remote_join(callback_phase phase) -> observation {
     }
     wait_for_completion(state.ready);
 
-    TaskHandle_t joiner = nullptr;
+    TaskHandle_t destroyer = nullptr;
     const auto created =
-        xTaskCreatePinnedToCore(join_on_controller_core, "timer_join", 4096, &state,
-                                tskIDLE_PRIORITY + 3, &joiner, controller_core);
+        xTaskCreatePinnedToCore(destroy_on_controller_core, "timer_teardown", 4096, &state,
+                                tskIDLE_PRIORITY + 3, &destroyer, controller_core);
     if (created != pdPASS) {
         std::abort();
     }
@@ -305,48 +301,25 @@ auto exercise_remote_join(callback_phase phase) -> observation {
         result.scenario_ready = state.interrupts_masked.load() && !state.callback_entered.load();
     }
 
-    release(state.join_request);
-    wait_for_flag(state.join_called);
+    release(state.destroy_request);
+    wait_for_flag(state.destroy_called);
     const auto started = esp_timer_get_time();
-    while (!state.join_returned.load() && eTaskGetState(joiner) != eBlocked) {
+    while (!state.destroy_returned.load() && eTaskGetState(destroyer) != eBlocked) {
         if (esp_timer_get_time() - started >= gate_timeout_us) {
             std::abort();
         }
     }
-    result.join_waited = !state.join_returned.load() && eTaskGetState(joiner) == eBlocked;
+    result.teardown_waited = !state.destroy_returned.load() && eTaskGetState(destroyer) == eBlocked;
     state.gate_open.store(true);
-    wait_for_completion(state.joined);
-    join_suspended_task(joiner);
+    wait_for_completion(state.destroyed);
+    join_suspended_task(destroyer);
     join_suspended_task(initializer);
 
-    // Independent cleanup fence: even a broken stop_and_join must not make a
-    // failing regression test unwind callback storage still used by the ISR.
-    if (esp_ipc_call_blocking(interrupt_core, [](void*) {}, nullptr) != ESP_OK) {
-        std::abort();
-    }
-    result.join_succeeded = state.join_succeeded;
     result.callback_finished_at_return = state.finished_at_return;
     result.callback_was_remote_isr = state.remote_isr;
-    result.original_calls = state.calls.load();
-    require_success(state.timer->stop_and_join());
-
-    binary_semaphore replacement_done;
-    std::atomic_uint replacement_calls = 0;
-    const auto replacement = [&](const gptimer_alarm_event_data_t&) noexcept -> bool {
-        replacement_calls.fetch_add(1);
-        const auto released = replacement_done.release_from_isr();
-        contract_assert(released.released);
-        return released.task_woken;
-    };
-    state.timer->set_alarm_handler(replacement);
-    require_success(state.timer->clear_alarm());
-    require_success(state.timer->set_count(0));
-    require_success(state.timer->set_alarm(alarm));
-    require_success(state.timer->start());
-    wait_for_completion(replacement_done);
-    require_success(state.timer->stop_and_join());
-    state.timer->clear_alarm_handler();
-    result.replacement_calls = replacement_calls.load();
+    result.callback_calls = state.calls.load();
+    vTaskDelay(TickType_t{2});
+    result.calls_after_teardown = state.calls.load();
     return result;
 }
 
@@ -356,41 +329,41 @@ struct controller_state {
     observation result{};
 };
 
-void control_join_scenario(void* argument) {
+void control_teardown_scenario(void* argument) {
     auto& state = *static_cast<controller_state*>(argument);
-    state.result = exercise_remote_join(state.phase);
+    state.result = exercise_remote_teardown(state.phase);
     release(state.done);
     vTaskSuspend(nullptr);
 }
 } // namespace
 
-TEST_CASE("GPTimer joins callbacks already executing or pending on another core",
-          "[idf][gptimer][join][multicore]") {
+TEST_CASE("GPTimer native teardown handles an executing or pending remote interrupt",
+          "[idf][gptimer][teardown][multicore]") {
     callback_phase phase = callback_phase::executing;
-    SECTION("join waits for an executing callback before its handler can be rebound") {
-        phase = callback_phase::executing;
-    }
-    SECTION("join drains a pending interrupt before its handler can be rebound") {
-        phase = callback_phase::pending;
-    }
+    SECTION("callback is executing during teardown") { phase = callback_phase::executing; }
+    SECTION("interrupt is pending during teardown") { phase = callback_phase::pending; }
 
     binary_semaphore done;
     controller_state state{.phase = phase, .done = done};
     TaskHandle_t controller = nullptr;
     const auto created =
-        xTaskCreatePinnedToCore(control_join_scenario, "timer_join_control", 8192, &state,
+        xTaskCreatePinnedToCore(control_teardown_scenario, "timer_teardown_control", 8192, &state,
                                 tskIDLE_PRIORITY + 2, &controller, controller_core);
     REQUIRE(created == pdPASS);
     wait_for_completion(done);
     join_suspended_task(controller);
 
     REQUIRE(state.result.scenario_ready);
-    REQUIRE(state.result.join_waited);
-    REQUIRE(state.result.join_succeeded);
-    REQUIRE(state.result.callback_finished_at_return);
-    REQUIRE(state.result.callback_was_remote_isr);
-    REQUIRE(state.result.original_calls == 1);
-    REQUIRE(state.result.replacement_calls == 1);
+    REQUIRE(state.result.teardown_waited);
+    REQUIRE(state.result.calls_after_teardown == state.result.callback_calls);
+    if (phase == callback_phase::executing) {
+        REQUIRE(state.result.callback_finished_at_return);
+        REQUIRE(state.result.callback_was_remote_isr);
+        REQUIRE(state.result.callback_calls == 1);
+    } else {
+        // Native disabling may suppress a pending alarm instead of delivering it.
+        REQUIRE(state.result.callback_calls <= 1);
+    }
 }
 
 #endif // !CONFIG_FREERTOS_UNICORE

@@ -8,8 +8,8 @@ The component provides `esp::platform::gptimer`, a wrapper for ESP-IDF's
 general-purpose hardware timer driver; `esp::platform::i2c` wrappers for native
 I2C master buses and devices; `esp::platform::event_loop` for native event-loop
 ownership; and `esp::platform::event_registration` for handler-registration
-ownership. GPTimer supports counter access, alarms, interrupt callbacks, and
-waiting for callbacks to finish before releasing their state. I2C provides
+ownership. GPTimer supports counter access, alarms, native interrupt callbacks, and
+native timer resource ownership. I2C provides
 synchronous byte-span transfers.
 
 ## Requirements
@@ -65,35 +65,40 @@ configuration, the timer uses the default clock source and counts up at 1 MHz.
 | `resolution_hz()`, `max_count()`                      | Query the tick rate and counter limit.                                                 |
 | `ticks_for(duration)`                                 | Convert a nonnegative duration to ticks, rounding up. The result must fit the counter. |
 | `set_alarm(config)`, `clear_alarm()`                  | Configure or disable an alarm.                                                         |
-| `set_alarm_handler(handler)`, `clear_alarm_handler()` | Bind or unbind a borrowed callback.                                                    |
-| `stop_and_join()`                                     | Stop counting and wait for pending or executing callbacks to finish.                   |
+
+Argument ranges are preconditions. Callback signatures are checked at compile
+time; ISR safety and callback-state lifetime remain the caller's responsibility.
 
 Driver operations return `std::expected` with an `esp_err_t` error. Check the
 result before using its value or assuming the operation succeeded. Timer
 creation and setup failures throw `std::system_error` with the IDF error code;
 if setup fails after acquiring the handle, construction unwinds and releases
 it. GPTimer operations still require the application's contract-violation
-handler for contract failures. Destruction first calls `stop_and_join()` (a
-failure violates its contract), then disables the timer and logs a disable
-error before releasing the native handle.
+handler for contract failures. Destruction follows the native stop, disable,
+and delete sequence. Cleanup errors are logged, and the remaining cleanup
+operations still run.
 
 ## Ownership and callback lifetime
 
-The timer owns its driver handle and releases it on destruction. It cannot be
-copied or moved because the interrupt callback retains the object's address.
-Construct and destroy timers from task context.
+The timer owns its driver handle and releases it on destruction. It is
+noncopyable and nonmovable. Construct and destroy timers from task context.
 
-The alarm handler is borrowed, not copied. It runs in interrupt context, must
-be `noexcept`, and its `bool` return requests an IDF ISR yield. The handler and
-everything it references must remain alive until callbacks have finished. Bind
-or clear a handler only after construction or a successful `stop_and_join()`.
+Pass an optional native `gptimer_alarm_cb_t` callback and `void*` user context
+as the constructor's second and third arguments. They are registered directly
+with IDF. A null callback selects counter-only use without interrupt callback
+registration; a null context is valid if the callback does not need one.
 
-`stop()` alone does not establish that callbacks have finished. Before releasing
-callback state, call `stop_and_join()` from task context and check its result.
-Prevent other code from restarting the timer while it joins; callbacks may
-update alarms but must not restart counting during that interval. The destructor
-also joins callbacks. Declare the handler and its state before the timer so they
-outlive it and its callbacks.
+The callback receives the native timer handle, alarm event, and the supplied
+context. It runs in ISR context, must be ISR-safe and nonthrowing, and returns
+whether an ISR yield is needed. The caller is responsible for the context's
+lifetime and ISR-safe access to its state. The same callback handles one-shot
+and auto-reloading alarms, selected through `set_alarm()`.
+
+`stop()` stops counting; an existing callback may still be executing when it
+returns. Keep callback state alive through native timer destruction. Declare
+that state before the timer so it outlives the complete stop, disable, and
+delete sequence. Stop producers and serialize lifecycle operations before
+resource destruction.
 
 ## I2C operations
 

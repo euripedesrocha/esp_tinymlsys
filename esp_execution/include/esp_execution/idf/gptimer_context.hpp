@@ -51,21 +51,23 @@ public:
 
                 void start() & noexcept {
                     const auto result = context_.submit(job_, delay_);
-                    if (!result)
+                    if (!result) {
                         std::visit(
                             [this](auto failure) noexcept {
                                 execution::set_error(std::move(receiver_), failure);
                             },
                             result.error());
+                    }
                 }
 
             private:
                 static void complete(void* state, esp_err_t result) noexcept {
                     auto& self = *static_cast<operation*>(state);
-                    if (result == ESP_OK)
+                    if (result == ESP_OK) {
                         execution::set_value(std::move(self.receiver_));
-                    else
+                    } else {
                         execution::set_error(std::move(self.receiver_), result);
+                    }
                 }
                 gptimer_context& context_;
                 std::chrono::nanoseconds delay_;
@@ -125,17 +127,16 @@ public:
     auto get_scheduler() noexcept -> scheduler { return scheduler{*this}; }
 
 private:
-    struct handler {
-        gptimer_context* context;
-        bool operator()(const gptimer_alarm_event_data_t&) noexcept;
-    } handler_{this};
+    static bool on_alarm(gptimer_handle_t, const gptimer_alarm_event_data_t*,
+                         void* context) noexcept;
     auto submit(alarm_job& job, std::chrono::nanoseconds delay) noexcept
         -> std::expected<void, error>;
-    esp::platform::gptimer timer_;
     esp::freertos::spinlock mutex_;
     alarm_job* pending_ = nullptr;
     std::uint64_t registered_at_ = 0;
     std::uint64_t deadline_ = 0;
+    // Release the interrupt before destroying the state its callback uses.
+    esp::platform::gptimer timer_;
 };
 
 inline auto schedule_after(gptimer_context::scheduler scheduler,
