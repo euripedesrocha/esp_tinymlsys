@@ -5,12 +5,16 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstddef>
+#include <memory>
+#include <new>
 #include <cstdlib>
 #include <optional>
 #include <span>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <esp_timer.h>
 
 #include "esp_execution.hpp"
@@ -18,8 +22,7 @@
 #include "esp_freertos_cpp_test/support.hpp"
 #include "esp_execution/ext/enum_flags.hpp"
 #include "esp_freertos_cpp/event_group.hpp"
-#include "esp_execution/idf/gptimer_context.hpp"
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_execution/idf/gptimer_sender.hpp"
 
 namespace {
 template <class Handler>
@@ -41,14 +44,6 @@ using esp_freertos_cpp_test::wait_for_completion;
 using namespace std::chrono_literals;
 
 enum class phase : EventBits_t { worker_entered = 1 << 0 };
-
-struct alarm_receiver {
-    using receiver_concept = execution::receiver_tag;
-    binary_semaphore& done;
-    void set_value() && noexcept { notify_completion(done); }
-    void set_error(esp_err_t) && noexcept { std::abort(); }
-    void set_error(execution::idf::gptimer_schedule_error) && noexcept { std::abort(); }
-};
 
 struct result {
     binary_semaphore& done;
@@ -91,6 +86,27 @@ private:
     }
 };
 
+void receive_notification(void* state,
+                          execution::freertos::detail::submission_result outcome) noexcept {
+    using execution::freertos::schedule_error;
+    using execution::freertos::detail::submission_result;
+    receiver completion{*static_cast<result*>(state)};
+    switch (outcome) {
+    case submission_result::accepted:
+        std::move(completion).set_value();
+        return;
+    case submission_result::queue_full:
+        std::move(completion).set_error(schedule_error::queue_full);
+        return;
+    case submission_result::queue_timeout:
+        std::move(completion).set_error(schedule_error::queue_timeout);
+        return;
+    case submission_result::stopped:
+        std::move(completion).set_stopped();
+        return;
+    }
+}
+
 struct frame_pool;
 
 struct frame_lease {
@@ -109,11 +125,15 @@ struct frame_pool {
     std::array<std::atomic_bool, 4> leased{};
     std::atomic_int acquired = 0;
     std::atomic_int released = 0;
-    std::atomic_bool input_from_isr = true;
+    std::atomic_bool acquired_from_isr = false;
+    std::atomic_bool released_from_isr = false;
 };
 
 frame_lease::~frame_lease() {
     if (pool) {
+        if (xPortInIsrContext()) {
+            pool->released_from_isr.store(true);
+        }
         pool->leased[slot].store(false, std::memory_order_release);
         pool->released.fetch_add(1);
     }
@@ -122,8 +142,8 @@ frame_lease::~frame_lease() {
 std::span<const std::int16_t> frame_lease::samples() const noexcept { return pool->samples[slot]; }
 
 auto acquire_frame(frame_pool& pool) noexcept -> frame_lease {
-    if (!xPortInIsrContext()) {
-        pool.input_from_isr.store(false);
+    if (xPortInIsrContext()) {
+        pool.acquired_from_isr.store(true);
     }
     for (std::size_t slot = 0; slot < pool.leased.size(); ++slot) {
         if (!pool.leased[slot].exchange(true, std::memory_order_acq_rel)) {
@@ -151,7 +171,7 @@ struct blocked_receiver {
 };
 } // namespace
 
-TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
+TEST_CASE("interrupt handoff creates and processes frame leases on the task",
           "[freertos][isr][pipeline][lifetime]") {
     binary_semaphore done;
     task_context context{
@@ -164,11 +184,12 @@ TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
     const auto worker = warmup.task.load();
     REQUIRE(worker != xTaskGetCurrentTaskHandle());
 
-    execution::idf::gptimer_context timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
-                                           .direction = GPTIMER_COUNT_UP,
-                                           .resolution_hz = 1'000'000,
-                                           .intr_priority = 0,
-                                           .flags = {}}};
+    execution::idf::gptimer_source timer{context,
+                                         {.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                          .direction = GPTIMER_COUNT_UP,
+                                          .resolution_hz = 1'000'000,
+                                          .intr_priority = 0,
+                                          .flags = {}}};
     frame_pool pool;
     result completion{done};
     int processed = 0;
@@ -176,9 +197,8 @@ TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
     bool correct_task = true;
     {
         auto work =
-            execution::idf::schedule_after(timer.get_scheduler(), 1ms) |
+            execution::idf::schedule_after(timer, 1ms, context.get_scheduler()) |
             execution::then([&pool]() noexcept { return acquire_frame(pool); }) |
-            execution::continues_on(scheduler) |
             execution::let_value([&](frame_lease& frame) noexcept {
                 correct_task &= !xPortInIsrContext() && xTaskGetCurrentTaskHandle() == worker;
                 return execution::schedule(scheduler) |
@@ -204,17 +224,114 @@ TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
         REQUIRE(processed == 64);
         REQUIRE(checksum == 4 * (64 * 65 / 2));
         REQUIRE(correct_task);
-        REQUIRE(pool.input_from_isr.load());
+        REQUIRE_FALSE(pool.acquired_from_isr.load());
     }
+    result reuse{done};
+    auto next = execution::connect(
+        execution::idf::schedule_after(timer, 0ns, context.get_scheduler()), receiver{reuse});
+    execution::start(next);
+    wait_for_completion(done);
+    REQUIRE(reuse.values.load() == 1);
+    REQUIRE(reuse.errors.load() == 0);
     REQUIRE(pool.acquired.load() == 64);
     REQUIRE(pool.released.load() == 64);
+    REQUIRE_FALSE(pool.released_from_isr.load());
     for (auto& leased : pool.leased) {
         REQUIRE_FALSE(leased.load());
     }
 }
 
+TEST_CASE("the interrupt scheduler yields to a higher-priority worker on the interrupted core",
+          "[freertos][isr][yield]") {
+    binary_semaphore done;
+    struct yield_probe {
+        binary_semaphore& done;
+        BaseType_t core;
+        bool worker_ran_before_resume = true;
+        bool all_completed = true;
+        unsigned observations = 0;
+    } probe{done, xPortGetCoreID()};
+    TaskHandle_t producer = nullptr;
+    const auto created = xTaskCreatePinnedToCore(
+        [](void* state) {
+            auto& probe = *static_cast<yield_probe*>(state);
+            {
+                constexpr auto producer_priority = tskIDLE_PRIORITY + 1;
+                task_context context{{.name = "irq_yield_worker",
+                                      .priority = producer_priority + 1,
+                                      .core_id = probe.core,
+                                      .queue_capacity = 1}};
+                binary_semaphore completed;
+                for (int attempt = 0; attempt < 64 && probe.observations < 8; ++attempt) {
+                    std::atomic_bool worker_ran = false;
+                    std::atomic_bool alarm_fired = false;
+                    result completion{completed};
+                    auto work =
+                        execution::schedule(context.get_scheduler()) |
+                        execution::then([&worker_ran]() noexcept { worker_ran.store(true); });
+                    auto operation = execution::connect(std::move(work), receiver{completion});
+
+                    auto handler = [&](const gptimer_alarm_event_data_t&) noexcept {
+                        execution::start(operation);
+                        alarm_fired.store(true, std::memory_order_release);
+                        return false;
+                    };
+                    esp::platform::gptimer timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                                  .direction = GPTIMER_COUNT_UP,
+                                                  .resolution_hz = 1'000'000,
+                                                  .intr_priority = 0,
+                                                  .flags = {}},
+                                                 dispatch_alarm<decltype(handler)>,
+                                                 &handler};
+                    if (!timer.set_alarm({.alarm_count = 100, .reload_count = 0, .flags = {}})) {
+                        std::abort();
+                    }
+                    // Let the worker block and start just after a tick. The next ordinary
+                    // tick must not be what makes an otherwise missing ISR yield look correct.
+                    vTaskDelay(TickType_t{1});
+                    const auto started = esp_timer_get_time();
+                    const auto started_tick = xTaskGetTickCount();
+                    if (!timer.start()) {
+                        std::abort();
+                    }
+                    while (!alarm_fired.load(std::memory_order_acquire)) {
+                        if (esp_timer_get_time() - started > 1'000'000) {
+                            std::abort();
+                        }
+                    }
+                    // No blocking/yielding API between ISR return and this observation.
+                    // A correct ISR yield lets the higher-priority worker run first.
+                    const bool ran_before_resume = worker_ran.load();
+                    if (xTaskGetTickCount() == started_tick) {
+                        ++probe.observations;
+                        probe.worker_ran_before_resume &= ran_before_resume;
+                    }
+                    wait_for_completion(completed);
+                    if (!timer.stop()) {
+                        std::abort();
+                    }
+                    probe.all_completed &= completion.values.load() == 1 &&
+                                           completion.errors.load() == 0 &&
+                                           completion.stopped.load() == 0;
+                }
+            }
+            release(probe.done);
+            vTaskSuspend(nullptr);
+        },
+        "irq_yield_producer", 4096, &probe, tskIDLE_PRIORITY + 1, &producer, probe.core);
+    REQUIRE(created == pdPASS); // No producer exists on failure.
+    wait_for_completion(done);
+    join_suspended_task(producer);
+
+    REQUIRE(probe.observations == 8);
+    REQUIRE(probe.all_completed);
+    REQUIRE(probe.worker_ran_before_resume);
+}
+
 TEST_CASE("one worker delivers ISR queue rejection and stops both queues",
           "[freertos][isr][handoff][rejection]") {
+    const bool post_notification = GENERATE(false, true);
+    CAPTURE(post_notification);
     bool shutting_down = false;
     SECTION("the worker delivers a deferred queue_full") {}
     SECTION("shutdown discards queued work and the pending error") { shutting_down = true; }
@@ -233,7 +350,11 @@ TEST_CASE("one worker delivers ISR queue rejection and stops both queues",
     auto rejected_operation = execution::connect(
         execution::just() | execution::continues_on(scheduler), receiver{rejected});
     auto handler = [&](const gptimer_alarm_event_data_t&) noexcept {
-        execution::start(rejected_operation);
+        if (post_notification) {
+            context->post(&rejected, receive_notification);
+        } else {
+            execution::start(rejected_operation);
+        }
         notify_completion(alarm_done);
         return false;
     };
@@ -310,85 +431,4 @@ TEST_CASE("one worker delivers ISR queue rejection and stops both queues",
         REQUIRE(rejected.error.load() == execution::freertos::schedule_error::queue_full);
         REQUIRE(rejected.stopped.load() == 0);
     }
-}
-
-TEST_CASE("ISR scheduling yields to a higher-priority worker on the interrupted core",
-          "[freertos][isr][yield]") {
-    binary_semaphore done;
-    struct yield_probe {
-        binary_semaphore& done;
-        BaseType_t core;
-        bool worker_ran_before_resume = true;
-        bool all_completed = true;
-        unsigned observations = 0;
-    } probe{done, xPortGetCoreID()};
-    TaskHandle_t producer = nullptr;
-    const auto created = xTaskCreatePinnedToCore(
-        [](void* state) {
-            auto& probe = *static_cast<yield_probe*>(state);
-            {
-                constexpr auto producer_priority = tskIDLE_PRIORITY + 1;
-                task_context context{{.name = "irq_yield_worker",
-                                      .priority = producer_priority + 1,
-                                      .core_id = probe.core,
-                                      .queue_capacity = 1}};
-                // Allocate the interrupt from this pinned task so it shares the worker's core.
-                execution::idf::gptimer_context timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
-                                                       .direction = GPTIMER_COUNT_UP,
-                                                       .resolution_hz = 1'000'000,
-                                                       .intr_priority = 0,
-                                                       .flags = {}}};
-                binary_semaphore completed;
-                binary_semaphore alarm_done;
-                for (int attempt = 0; attempt < 64 && probe.observations < 8; ++attempt) {
-                    std::atomic_bool worker_ran = false;
-                    std::atomic_bool alarm_fired = false;
-                    result completion{completed};
-                    auto work =
-                        execution::schedule(context.get_scheduler()) |
-                        execution::then([&worker_ran]() noexcept { worker_ran.store(true); });
-                    auto operation = execution::connect(std::move(work), receiver{completion});
-                    auto trigger = execution::idf::schedule_after(timer.get_scheduler(), 100us) |
-                                   execution::then([&]() noexcept {
-                                       execution::start(operation);
-                                       alarm_fired.store(true, std::memory_order_release);
-                                   });
-                    auto alarm_operation =
-                        execution::connect(std::move(trigger), alarm_receiver{alarm_done});
-                    // Let the worker block and start just after a tick. The next ordinary
-                    // tick must not be what makes an otherwise missing ISR yield look correct.
-                    vTaskDelay(TickType_t{1});
-                    const auto started = esp_timer_get_time();
-                    const auto started_tick = xTaskGetTickCount();
-                    execution::start(alarm_operation);
-                    while (!alarm_fired.load(std::memory_order_acquire)) {
-                        if (esp_timer_get_time() - started > 1'000'000) {
-                            std::abort();
-                        }
-                    }
-                    // No blocking/yielding API between ISR return and this observation.
-                    // A correct ISR yield lets the higher-priority worker run first.
-                    const bool ran_before_resume = worker_ran.load();
-                    if (xTaskGetTickCount() == started_tick) {
-                        ++probe.observations;
-                        probe.worker_ran_before_resume &= ran_before_resume;
-                    }
-                    wait_for_completion(completed);
-                    wait_for_completion(alarm_done);
-                    probe.all_completed &= completion.values.load() == 1 &&
-                                           completion.errors.load() == 0 &&
-                                           completion.stopped.load() == 0;
-                }
-            }
-            release(probe.done);
-            vTaskSuspend(nullptr);
-        },
-        "irq_yield_producer", 4096, &probe, tskIDLE_PRIORITY + 1, &producer, probe.core);
-    REQUIRE(created == pdPASS); // No producer exists on failure.
-    wait_for_completion(done);
-    join_suspended_task(producer);
-
-    REQUIRE(probe.observations == 8);
-    REQUIRE(probe.all_completed);
-    REQUIRE(probe.worker_ran_before_resume);
 }

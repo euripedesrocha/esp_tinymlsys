@@ -19,7 +19,8 @@ concept supported_signatures =
     execution::detail::is_completion_signatures<Signatures> &&
     execution::detail::all_completion_signatures_satisfy_v<Signatures, []<class Signature> {
         return execution::detail::completion_signature_matches_tag_v<Signature, set_value_t> ||
-               execution::detail::completion_signature_matches_tag_v<Signature, set_error_t>;
+               execution::detail::completion_signature_matches_tag_v<Signature, set_error_t> ||
+               execution::detail::completion_signature_matches_tag_v<Signature, set_stopped_t>;
     }>;
 
 } // namespace detail::callback
@@ -81,6 +82,14 @@ public:
         }
     {
         complete_(receiver_, set_error_t{}, std::forward<decltype(error)>(error));
+    }
+
+    void set_stopped() const noexcept
+        requires requires(const overloads_type& overloads, void* receiver) {
+            { overloads(receiver, set_stopped_t{}) } noexcept;
+        }
+    {
+        complete_(receiver_, set_stopped_t{});
     }
 };
 

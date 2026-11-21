@@ -6,7 +6,6 @@ Use a target with GPTimer support and disable `CONFIG_GPTIMER_ISR_CACHE_SAFE`. F
 
 ```sh
 idf.py -C examples/gptimer_ping_pong set-target esp32s3
-idf.py -C examples/gptimer_ping_pong menuconfig
 idf.py -C examples/gptimer_ping_pong build flash monitor
 ```
 

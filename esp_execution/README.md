@@ -38,7 +38,7 @@ extensions require explicit includes under [`include/esp_execution/ext`](include
 `ext/io/operations.hpp`), and enum flags
 (`ext/enum_flags.hpp`). These are project extension APIs, not standard execution APIs. Platform scheduling
 resources also require explicit headers: [`freertos/task_context.hpp`](include/esp_execution/freertos/task_context.hpp)
-and [`idf/gptimer_context.hpp`](include/esp_execution/idf/gptimer_context.hpp).
+and [`idf/gptimer_sender.hpp`](include/esp_execution/idf/gptimer_sender.hpp).
 
 ## Lifecycle
 
@@ -113,10 +113,17 @@ The worker finishes in-flight work and completes queued operations in both queue
 before exiting. See the [task context header](include/esp_execution/freertos/task_context.hpp) for
 admission policies and lifecycle details.
 
-An `idf::gptimer_context` owns a continuously running timer and accepts one outstanding deadline. Successful completion
-runs in the timer ISR; errors run where detected. Receivers must be safe in those contexts. Use `continues_on` to hand
-work to a task, and keep the context and operation alive until completion. Stop producers and complete the pending
-operation before destroying the context. See the [timer context header](include/esp_execution/idf/gptimer_context.hpp).
+[`idf::gptimer_source`](include/esp_execution/idf/gptimer_sender.hpp) owns a count-up GPTimer
+and borrows a `freertos::task_context`. Construction configures the timer, and native setup
+failures throw `std::system_error`. Starting `source.after(delay)` schedules the request on the
+worker. The worker resets, configures, and starts the timer. Its ISR posts an alarm notification
+to the worker's existing queue. The worker stops the timer and completes the sender.
+
+Keep the source and its worker alive through every operation, and finish pending alarms before
+stopping the worker. An overlapping wait reports `idf::gptimer_alarm_error::busy`.
+Unrepresentable delays report `deadline_out_of_range`, native failures report `esp_err_t`, and
+nonpositive delays are treated as zero. Use `idf::schedule_after(source, delay, destination)` to
+continue on another scheduler after the alarm.
 
 The [basic example](examples/basic) demonstrates an explicit receiver. The
 [GPTimer blink](examples/gptimer_blink) and [ping-pong](examples/gptimer_ping_pong) examples demonstrate timer-to-task

@@ -221,12 +221,15 @@ public:
         return scheduler{*this, policy};
     }
 
+    void post(void* state, void (&complete)(void*, detail::submission_result) noexcept) noexcept;
+
     /** Stops accepting work; may block until the queue has room for the stop marker. */
     void finish() noexcept;
 
 private:
     [[nodiscard]] auto submit(detail::task_job job, submission_policy policy) noexcept
         -> detail::submission_result;
+    void submit_from_isr(const detail::task_job& job) noexcept;
     void run() noexcept;
     static void task_entry(void* state) noexcept;
 

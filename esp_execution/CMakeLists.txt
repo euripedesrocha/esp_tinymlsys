@@ -6,7 +6,7 @@ if(NOT execution_target STREQUAL "linux")
     list(APPEND execution_dependencies esp_platform_cpp esp_system)
 endif()
 if(CONFIG_SOC_GPTIMER_SUPPORTED AND NOT CONFIG_GPTIMER_ISR_CACHE_SAFE)
-    list(APPEND execution_sources "gptimer_context.cpp")
+    list(APPEND execution_sources "gptimer_sender.cpp")
 endif()
 idf_component_register(
     SRCS

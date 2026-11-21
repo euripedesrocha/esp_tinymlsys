@@ -10,7 +10,7 @@
 #include <esp_system.h>
 #include <led_strip.h>
 
-#include "esp_execution/idf/gptimer_context.hpp"
+#include "esp_execution/idf/gptimer_sender.hpp"
 #include "esp_execution.hpp"
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_execution/freertos/task_context.hpp"
@@ -42,10 +42,9 @@ struct describe_error {
         return error == execution::freertos::schedule_error::queue_full ? "Task queue full"
                                                                         : "Task queue timeout";
     }
-    auto operator()(execution::idf::gptimer_schedule_error error) const noexcept -> const char* {
-        return error == execution::idf::gptimer_schedule_error::busy
-                   ? "Timer busy"
-                   : "Timer deadline out of range";
+    auto operator()(execution::idf::gptimer_alarm_error error) const noexcept -> const char* {
+        return error == execution::idf::gptimer_alarm_error::busy ? "Timer busy"
+                                                                  : "Timer deadline out of range";
     }
 };
 
@@ -77,15 +76,15 @@ extern "C" void app_main() {
     const auto led = configure_led();
     execution::freertos::task_context worker{
         {.name = "blink-worker", .priority = 5, .queue_capacity = 2}};
-    execution::idf::gptimer_context timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
-                                           .direction = GPTIMER_COUNT_UP,
-                                           .resolution_hz = 1'000'000,
-                                           .intr_priority = 0,
-                                           .flags = {}}};
+    execution::idf::gptimer_source timer{worker,
+                                         {.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                          .direction = GPTIMER_COUNT_UP,
+                                          .resolution_hz = 1'000'000,
+                                          .intr_priority = 0,
+                                          .flags = {}}};
     bool on = false;
 
-    auto work = execution::idf::schedule_after(timer.get_scheduler(), interval) |
-                execution::continues_on(worker.get_scheduler()) | execution::then([&]() noexcept {
+    auto work = timer.after(interval) | execution::then([&]() noexcept {
                     const bool next = !on;
                     if (const auto result = set_led(led, next); result != ESP_OK) {
                         ESP_LOGW("gptimer-blink", "LED update failed: %s", esp_err_to_name(result));

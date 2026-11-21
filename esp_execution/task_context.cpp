@@ -79,23 +79,12 @@ auto task_context::submit(detail::task_job job, submission_policy policy) noexce
         contract_assert(task_ != xTaskGetCurrentTaskHandle());
     }
 
-    if (!accepting_.load()) {
-        if (from_isr) {
-            std::abort(); // ISR producers must stop before the worker shuts down.
-        }
-        return detail::submission_result::stopped;
-    }
-
     if (from_isr) {
-        BaseType_t task_woken = pdFALSE;
-        if (xQueueSendFromISR(queue_, &job, &task_woken) != pdPASS &&
-            xQueueSendFromISR(error_queue_, &job, &task_woken) != pdPASS) {
-            std::abort(); // The rejected operation has no remaining completion path.
-        }
-        if (task_woken != pdFALSE) {
-            portYIELD_FROM_ISR(task_woken);
-        }
+        submit_from_isr(job);
         return detail::submission_result::accepted;
+    }
+    if (!accepting_.load()) {
+        return detail::submission_result::stopped;
     }
     if (xQueueSend(queue_, &job, policy.wait_ticks_) != pdPASS) {
         return policy.wait_ticks_ == 0 ? detail::submission_result::queue_full
@@ -103,6 +92,36 @@ auto task_context::submit(detail::task_job job, submission_policy policy) noexce
     }
 
     return detail::submission_result::accepted;
+}
+
+void task_context::submit_from_isr(const detail::task_job& job) noexcept {
+    if (!accepting_.load()) {
+        std::abort(); // ISR producers must stop before the worker shuts down.
+    }
+
+    BaseType_t task_woken = pdFALSE;
+    if (xQueueSendFromISR(queue_, &job, &task_woken) != pdPASS &&
+        xQueueSendFromISR(error_queue_, &job, &task_woken) != pdPASS) {
+        std::abort(); // The rejected operation has no remaining completion path.
+    }
+    if (task_woken != pdFALSE) {
+        portYIELD_FROM_ISR(task_woken);
+    }
+}
+
+void task_context::post(void* state,
+                        void (&complete)(void*, detail::submission_result) noexcept) noexcept {
+    const detail::task_job job{state, complete};
+    if (xPortInIsrContext() == pdTRUE) {
+        submit_from_isr(job);
+        return;
+    }
+    if (!accepting_.load()) {
+        std::abort();
+    }
+    if (xQueueSend(queue_, &job, 0) != pdPASS && xQueueSend(error_queue_, &job, 0) != pdPASS) {
+        std::abort();
+    }
 }
 
 void task_context::run() noexcept {

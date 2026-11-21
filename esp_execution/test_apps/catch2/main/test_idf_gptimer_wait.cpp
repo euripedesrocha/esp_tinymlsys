@@ -14,7 +14,7 @@
 #include "esp_execution.hpp"
 #include "esp_freertos_cpp_test/support.hpp"
 #include "esp_execution/freertos/wait.hpp"
-#include "esp_execution/idf/gptimer_context.hpp"
+#include "esp_execution/idf/gptimer_sender.hpp"
 #include "esp_platform_cpp/gptimer.hpp"
 #include "esp_execution_test/freertos.hpp"
 
@@ -79,16 +79,13 @@ TEST_CASE("GPTimer wait can destroy its state while ISR completion returns on th
 }
 #endif
 
-TEST_CASE("FreeRTOS wait accepts value and stopped completion directly from the timer ISR",
+TEST_CASE("FreeRTOS wait accepts value and stopped completion from the alarm worker",
           "[idf][gptimer][freertos][wait][isr]") {
-    execution::idf::gptimer_context timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
-                                           .direction = GPTIMER_COUNT_UP,
-                                           .resolution_hz = 1'000'000,
-                                           .intr_priority = 0,
-                                           .flags = {}}};
+    execution::freertos::task_context worker{{.name = "timer_wait"}};
+    execution::idf::gptimer_source source{worker};
     bool from_isr = false;
-    auto alarm = execution::idf::schedule_after(timer.get_scheduler(), 1ms) |
-                 execution::then([&]() noexcept { from_isr = xPortInIsrContext(); });
+    auto alarm =
+        source.after(1ms) | execution::then([&]() noexcept { from_isr = xPortInIsrContext(); });
     SECTION("value") {
         auto work = alarm | execution::then([]() noexcept { return 42; }) |
                     execution::upon_error([](auto) noexcept { return -1; });
@@ -102,7 +99,7 @@ TEST_CASE("FreeRTOS wait accepts value and stopped completion directly from the 
                     execution::upon_error([](auto) noexcept { return -1; });
         REQUIRE_FALSE(wait(work).has_value());
     }
-    REQUIRE(from_isr);
+    REQUIRE_FALSE(from_isr);
 }
 
 TEST_CASE("FreeRTOS wait yields from the ISR to the higher-priority waiting task",
