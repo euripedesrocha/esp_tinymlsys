@@ -102,11 +102,16 @@ Scheduling senders can complete asynchronously on a worker task or in an ISR.
 Operation states supplied by this component are immovable and noncopyable. Completion functions and `start` are required
 to be `noexcept`.
 
-A `freertos::task_context` owns a worker and bounded queue. Its scheduler and started operations borrow the context;
-keep both the context and each operation alive through completion. Accepted work completes on the worker; queue
-rejection completes on the submitting context, which can be an ISR. Stop producers and wait for submissions to return
-before `finish()` or destruction. Consult the [task context header](include/esp_execution/freertos/task_context.hpp)
-for admission policies and lifecycle restrictions.
+A `freertos::task_context` owns one worker with separate bounded queues for work and ISR rejections.
+Scheduler handles and started operations borrow the context. Task submissions report admission failures
+inline. If the work queue is full during ISR submission, the worker reports `schedule_error::queue_full`
+through the rejection queue. Each queue has the configured capacity. Exhausting the rejection queue
+terminates the application.
+
+Stop producers and wait for submissions to return before calling `finish()` or destroying the context.
+The worker finishes in-flight work and completes queued operations in both queues with `set_stopped()`
+before exiting. See the [task context header](include/esp_execution/freertos/task_context.hpp) for
+admission policies and lifecycle details.
 
 An `idf::gptimer_context` owns a continuously running timer and accepts one outstanding deadline. Successful completion
 runs in the timer ISR; errors run where detected. Receivers must be safe in those contexts. Use `continues_on` to hand

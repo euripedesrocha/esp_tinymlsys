@@ -19,8 +19,15 @@
 #include "esp_execution/ext/enum_flags.hpp"
 #include "esp_freertos_cpp/event_group.hpp"
 #include "esp_execution/idf/gptimer_context.hpp"
+#include "esp_platform_cpp/gptimer.hpp"
 
 namespace {
+template <class Handler>
+bool dispatch_alarm(gptimer_handle_t, const gptimer_alarm_event_data_t* event,
+                    void* context) noexcept {
+    return (*static_cast<Handler*>(context))(*event);
+}
+
 namespace execution = esp::execution;
 using esp::execution::freertos::task_context;
 
@@ -63,8 +70,9 @@ struct receiver {
         notify();
     }
     void set_error(auto error) && noexcept {
-        if constexpr (std::same_as<decltype(error), execution::freertos::schedule_error>)
+        if constexpr (std::same_as<decltype(error), execution::freertos::schedule_error>) {
             completion.error.store(error);
+        }
         completion.errors.fetch_add(1);
         notify();
     }
@@ -76,8 +84,9 @@ struct receiver {
 private:
     void notify() noexcept {
         completion.from_isr.store(xPortInIsrContext());
-        if (!xPortInIsrContext())
+        if (!xPortInIsrContext()) {
             completion.task.store(xTaskGetCurrentTaskHandle());
+        }
         notify_completion(completion.done);
     }
 };
@@ -113,8 +122,9 @@ frame_lease::~frame_lease() {
 std::span<const std::int16_t> frame_lease::samples() const noexcept { return pool->samples[slot]; }
 
 auto acquire_frame(frame_pool& pool) noexcept -> frame_lease {
-    if (!xPortInIsrContext())
+    if (!xPortInIsrContext()) {
         pool.input_from_isr.store(false);
+    }
     for (std::size_t slot = 0; slot < pool.leased.size(); ++slot) {
         if (!pool.leased[slot].exchange(true, std::memory_order_acq_rel)) {
             const int index = pool.acquired.fetch_add(1) + 1;
@@ -176,8 +186,9 @@ TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
                            [&frame, &processed, &checksum, &correct_task, worker]() noexcept {
                                correct_task &=
                                    !xPortInIsrContext() && xTaskGetCurrentTaskHandle() == worker;
-                               for (auto sample : frame.samples())
+                               for (auto sample : frame.samples()) {
                                    checksum += sample;
+                               }
                                ++processed;
                            });
             }) |
@@ -197,86 +208,108 @@ TEST_CASE("an interrupt transfers a leased frame to dependent task processing",
     }
     REQUIRE(pool.acquired.load() == 64);
     REQUIRE(pool.released.load() == 64);
-    for (auto& leased : pool.leased)
+    for (auto& leased : pool.leased) {
         REQUIRE_FALSE(leased.load());
+    }
 }
 
-TEST_CASE("ISR scheduling rejects full and finished contexts inline",
-          "[freertos][isr][rejection]") {
-    bool finished = false;
-    SECTION("a full queue rejects with queue_full") { finished = false; }
-    SECTION("a finished context rejects with stopped") { finished = true; }
+TEST_CASE("one worker delivers ISR queue rejection and stops both queues",
+          "[freertos][isr][handoff][rejection]") {
+    bool shutting_down = false;
+    SECTION("the worker delivers a deferred queue_full") {}
+    SECTION("shutdown discards queued work and the pending error") { shutting_down = true; }
+
     event_group progress;
-    binary_semaphore worker_release;
-    binary_semaphore done;
-    binary_semaphore alarm_done;
+    binary_semaphore worker_release, alarm_done, queued_done, rejected_done;
     std::optional<task_context> context{
-        std::in_place, task_context::config{.name = "irq_rejection", .queue_capacity = 1}};
+        std::in_place, task_context::config{.name = "handoff_reject", .queue_capacity = 1}};
     const auto scheduler = context->get_scheduler();
     std::atomic_bool timed_out = false;
-    result rejected{done};
-    auto blocking = execution::connect(execution::schedule(scheduler),
-                                       blocked_receiver{progress, worker_release, &timed_out});
-    auto queued = execution::connect(execution::schedule(scheduler),
-                                     blocked_receiver{progress, worker_release, &timed_out});
-    bool worker_entered = true;
-    if (finished) {
-        context->finish();
-    } else {
-        execution::start(blocking);
-        worker_entered =
-            progress
-                .wait_all_for(std::to_underlying(phase::worker_entered), 5s, clear_on_exit::clear)
-                .has_value();
-        if (worker_entered) {
-            execution::start(queued);
+    result queued{queued_done};
+    result rejected{rejected_done};
+    auto blocker = execution::connect(execution::schedule(scheduler),
+                                      blocked_receiver{progress, worker_release, &timed_out});
+    auto accepted_operation = execution::connect(execution::schedule(scheduler), receiver{queued});
+    auto rejected_operation = execution::connect(
+        execution::just() | execution::continues_on(scheduler), receiver{rejected});
+    auto handler = [&](const gptimer_alarm_event_data_t&) noexcept {
+        execution::start(rejected_operation);
+        notify_completion(alarm_done);
+        return false;
+    };
+    esp::platform::gptimer timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
+                                  .direction = GPTIMER_COUNT_UP,
+                                  .resolution_hz = 1'000'000,
+                                  .intr_priority = 0,
+                                  .flags = {}},
+                                 dispatch_alarm<decltype(handler)>,
+                                 &handler};
+    REQUIRE(timer.set_alarm({.alarm_count = 1000, .reload_count = 0, .flags = {}}));
+
+    execution::start(blocker);
+    if (!progress.wait_all_for(std::to_underlying(phase::worker_entered), 5s,
+                               clear_on_exit::clear)) {
+        std::abort();
+    }
+    execution::start(accepted_operation);
+    if (!timer.start()) {
+        std::abort();
+    }
+    wait_for_completion(alarm_done);
+    if (!timer.stop()) {
+        std::abort();
+    }
+    const bool error_was_pending =
+        rejected.values.load() == 0 && rejected.errors.load() == 0 && rejected.stopped.load() == 0;
+
+    TaskHandle_t finisher = nullptr;
+    if (shutting_down) {
+        const auto created = xTaskCreate(
+            [](void* argument) {
+                static_cast<task_context*>(argument)->finish();
+                vTaskSuspend(nullptr);
+            },
+            "handoff_finish", 4096, &context.value(), tskIDLE_PRIORITY + 1, &finisher);
+        if (created != pdPASS) {
+            std::abort();
+        }
+        // finish() has closed admission when it blocks on insertion of the stop marker.
+        const auto started = xTaskGetTickCount();
+        while (eTaskGetState(finisher) != eBlocked) {
+            if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(1000)) {
+                std::abort();
+            }
+            vTaskDelay(1);
         }
     }
-
-    auto rejected_operation =
-        execution::connect(execution::schedule(scheduler), receiver{rejected});
-    bool completed = false;
-    bool next_entered = true;
-    {
-        execution::idf::gptimer_context timer{{.clk_src = GPTIMER_CLK_SRC_DEFAULT,
-                                               .direction = GPTIMER_COUNT_UP,
-                                               .resolution_hz = 1'000'000,
-                                               .intr_priority = 0,
-                                               .flags = {}}};
-        auto trigger = execution::idf::schedule_after(timer.get_scheduler(), 1ms) |
-                       execution::then([&]() noexcept { execution::start(rejected_operation); });
-        auto alarm_operation = execution::connect(std::move(trigger), alarm_receiver{alarm_done});
-        if (worker_entered) {
-            execution::start(alarm_operation);
-            wait_for_completion(done);
-            // The inner rejection occurs before then delivers its terminal completion.
-            wait_for_completion(alarm_done);
-            completed = true;
-        }
-        // Release accepted callbacks before assertions can unwind the test.
-        if (!finished) {
-            release(worker_release);
-            if (worker_entered) {
-                next_entered = progress
-                                   .wait_all_for(std::to_underlying(phase::worker_entered), 5s,
-                                                 clear_on_exit::clear)
-                                   .has_value();
-            }
-            release(worker_release);
-        }
-        // Disable the interrupt source before releasing the execution resource.
+    release(worker_release);
+    wait_for_completion(queued_done);
+    wait_for_completion(rejected_done);
+    if (shutting_down) {
+        join_suspended_task(finisher);
     }
     context.reset();
-    REQUIRE(worker_entered);
-    REQUIRE(next_entered);
+
     REQUIRE_FALSE(timed_out.load());
-    REQUIRE(completed);
-    REQUIRE(rejected.from_isr.load());
+    REQUIRE(error_was_pending);
+    REQUIRE_FALSE(queued.from_isr.load());
+    REQUIRE_FALSE(rejected.from_isr.load());
+    REQUIRE(queued.task.load() != xTaskGetCurrentTaskHandle());
+    REQUIRE(rejected.task.load() == queued.task.load());
+    REQUIRE(queued.errors.load() == 0);
     REQUIRE(rejected.values.load() == 0);
-    REQUIRE(rejected.errors.load() == (finished ? 0 : 1));
-    REQUIRE(rejected.stopped.load() == (finished ? 1 : 0));
-    if (!finished)
+    if (shutting_down) {
+        REQUIRE(queued.values.load() == 0);
+        REQUIRE(queued.stopped.load() == 1);
+        REQUIRE(rejected.errors.load() == 0);
+        REQUIRE(rejected.stopped.load() == 1);
+    } else {
+        REQUIRE(queued.values.load() == 1);
+        REQUIRE(queued.stopped.load() == 0);
+        REQUIRE(rejected.errors.load() == 1);
         REQUIRE(rejected.error.load() == execution::freertos::schedule_error::queue_full);
+        REQUIRE(rejected.stopped.load() == 0);
+    }
 }
 
 TEST_CASE("ISR scheduling yields to a higher-priority worker on the interrupted core",
@@ -329,8 +362,9 @@ TEST_CASE("ISR scheduling yields to a higher-priority worker on the interrupted 
                     const auto started_tick = xTaskGetTickCount();
                     execution::start(alarm_operation);
                     while (!alarm_fired.load(std::memory_order_acquire)) {
-                        if (esp_timer_get_time() - started > 1'000'000)
+                        if (esp_timer_get_time() - started > 1'000'000) {
                             std::abort();
+                        }
                     }
                     // No blocking/yielding API between ISR return and this observation.
                     // A correct ISR yield lets the higher-priority worker run first.

@@ -291,7 +291,9 @@ TEST_CASE("a full FreeRTOS task queue completes with an error", "[freertos][sche
     // release and join before an assertion can destroy the queued operation states.
     const auto inline_errors = rejected.errors.load();
     const auto rejection_task = rejected.completion_task.load();
+    clear_notifications(); // Inline rejection was already observed.
     release_worker(release);
+    wait_for_notifications(worker_entered ? 2 : 1);
     context.reset();
     clear_notifications();
 
@@ -340,8 +342,9 @@ TEST_CASE("waiting admission resumes when another source frees queue space",
     const auto created = xTaskCreate(
         [](void* argument) {
             auto& state = *static_cast<submission*>(argument);
-            if (!wait_for_flags(state.progress, phase::begin))
+            if (!wait_for_flags(state.progress, phase::begin)) {
                 std::abort();
+            }
             state.progress.set(std::to_underlying(phase::started));
             execution::start(*state.operation_state);
             state.progress.set(std::to_underlying(phase::done));
@@ -350,12 +353,14 @@ TEST_CASE("waiting admission resumes when another source frees queue space",
         "waiting_source", 4096, &state, tskIDLE_PRIORITY + 1, &producer);
     REQUIRE(created == pdPASS); // Nothing has started if task creation fails.
     execution::start(blocking);
-    if (!wait_for_flags(progress, phase::worker_entered))
+    if (!wait_for_flags(progress, phase::worker_entered)) {
         std::abort();
+    }
     execution::start(next);
     progress.set(std::to_underlying(phase::begin));
-    if (!wait_for_flags(progress, phase::started))
+    if (!wait_for_flags(progress, phase::started)) {
         std::abort();
+    }
     const auto started = xTaskGetTickCount();
     while ((static_cast<phase>(progress.get_bits()) & phase::done) == phase::none &&
            eTaskGetState(producer) != eBlocked &&
@@ -365,8 +370,9 @@ TEST_CASE("waiting admission resumes when another source frees queue space",
     const bool waited = eTaskGetState(producer) == eBlocked &&
                         (static_cast<phase>(progress.get_bits()) & phase::done) == phase::none;
     release_worker(release);
-    if (!wait_for_flags(progress, phase::done))
+    if (!wait_for_flags(progress, phase::done)) {
         std::abort();
+    }
     join_helper_task(producer);
     context.reset();
     clear_notifications();
@@ -405,14 +411,17 @@ TEST_CASE("bounded admission times out without enqueueing the operation",
         execution::schedule(context->get_scheduler(submission_policy::wait_for(timeout))),
         recording_receiver{&rejected});
     execution::start(blocking);
-    if (!wait_for_flags(progress, phase::worker_entered))
+    if (!wait_for_flags(progress, phase::worker_entered)) {
         std::abort();
+    }
     execution::start(next);
     const auto started = xTaskGetTickCount();
     execution::start(operation);
     const auto elapsed = xTaskGetTickCount() - started;
     const auto inline_errors = rejected.errors.load();
+    clear_notifications(); // The timeout was reported inline.
     release_worker(release);
+    wait_for_notifications(2);
     context.reset();
     clear_notifications();
 
@@ -512,8 +521,8 @@ TEST_CASE("a finished FreeRTOS context stops new schedules", "[freertos][schedul
     REQUIRE(accepted_before_release == 0);
     REQUIRE(stopped_inline == 1);
     REQUIRE(blocked.values.load() == 1);
-    REQUIRE(accepted.values.load() == 1);
-    REQUIRE(accepted.stopped.load() == 0);
+    REQUIRE(accepted.values.load() == 0);
+    REQUIRE(accepted.stopped.load() == 1);
     REQUIRE(accepted.completion_task.load() != caller);
     REQUIRE(rejected.values.load() == 0);
     REQUIRE(rejected.errors.load() == 0);
@@ -544,8 +553,9 @@ TEST_CASE("FreeRTOS completion permits its receiver to destroy the scheduled ope
     if (path == completion_path::full_queue) {
         execution::start(blocking);
         // A failed gate cannot safely unwind an operation still used by the worker.
-        if (!wait_for_flags(progress, phase::worker_entered))
+        if (!wait_for_flags(progress, phase::worker_entered)) {
             std::abort();
+        }
         execution::start(following);
     } else if (path == completion_path::finished) {
         context->finish();
@@ -561,6 +571,7 @@ TEST_CASE("FreeRTOS completion permits its receiver to destroy the scheduled ope
     wait_for_notifications(1);
     if (path == completion_path::full_queue) {
         release_worker(release);
+        wait_for_notifications(2);
     } else if (path == completion_path::worker) {
         // The worker must keep dispatching after the callback destroys its operation.
         execution::start(following);
@@ -583,7 +594,7 @@ TEST_CASE("FreeRTOS completion permits its receiver to destroy the scheduled ope
     REQUIRE(next.values.load() == (path == completion_path::finished ? 0 : 1));
 }
 
-TEST_CASE("finishing or destroying a full FreeRTOS context drains accepted work",
+TEST_CASE("finishing or destroying a full FreeRTOS context stops queued work",
           "[freertos][scheduler]") {
     enum class shutdown { finish, destroy };
     const auto action = GENERATE(shutdown::finish, shutdown::destroy);
@@ -611,8 +622,9 @@ TEST_CASE("finishing or destroying a full FreeRTOS context drains accepted work"
     const auto created = xTaskCreate(
         [](void* argument) {
             auto& state = *static_cast<destruction_state*>(argument);
-            if (!wait_for_flags(state.progress, phase::begin))
+            if (!wait_for_flags(state.progress, phase::begin)) {
                 std::abort();
+            }
             state.progress.set(std::to_underlying(phase::started));
             if (state.action == shutdown::finish) {
                 state.context->value().finish();
@@ -648,8 +660,9 @@ TEST_CASE("finishing or destroying a full FreeRTOS context drains accepted work"
     release_worker(release);
     const bool destroyed = wait_for_flags(progress, phase::done);
     // A failed join cannot safely unwind operation states still used by a task.
-    if (!destroyed)
+    if (!destroyed) {
         std::abort();
+    }
     join_helper_task(destroyer);
     context.reset();
     clear_notifications();
@@ -660,9 +673,9 @@ TEST_CASE("finishing or destroying a full FreeRTOS context drains accepted work"
     REQUIRE_FALSE(timed_out.load());
     REQUIRE(accepted_before_release == 0);
     REQUIRE(blocked.values.load() == 1);
-    REQUIRE(accepted.values.load() == 1);
+    REQUIRE(accepted.values.load() == 0);
     REQUIRE(accepted.errors.load() == 0);
-    REQUIRE(accepted.stopped.load() == 0);
+    REQUIRE(accepted.stopped.load() == 1);
     REQUIRE(accepted.completion_task.load() == blocked.completion_task.load());
     REQUIRE(accepted.completion_task.load() != caller);
 }

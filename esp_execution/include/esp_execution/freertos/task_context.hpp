@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <contracts>
 #include <chrono>
 #include <cstdint>
 #include <type_traits>
@@ -16,6 +17,7 @@
 
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
+#include "esp_execution/connect.hpp"
 #include "esp_freertos_cpp/chrono.hpp"
 #include "esp_execution/scheduler.hpp"
 
@@ -47,11 +49,6 @@ private:
 
 namespace detail {
 
-struct task_job {
-    void* state = nullptr;
-    void (*complete)(void*) noexcept = nullptr;
-};
-
 enum class submission_result : std::uint8_t {
     accepted,
     queue_full,
@@ -59,23 +56,24 @@ enum class submission_result : std::uint8_t {
     stopped,
 };
 
+struct task_job {
+    void* state = nullptr;
+    void (*complete)(void*, submission_result) noexcept = nullptr;
+};
+
 } // namespace detail
 
 /**
  * A persistent FreeRTOS task and bounded mailbox that form one execution resource.
  *
- * Scheduler handles and started operations are non-owning. They must not outlive
- * their context. Successful submissions complete on the worker; rejection
- * completes inline on the submitter, including ISR context. ISR callers and
- * their failure receivers must use only ISR-safe, nonblocking operations.
- * Waiting admission policies block the submitting task in start(), not the
- * worker. Starting a waiting submission from an ISR or the worker itself is a
- * contract violation, even if space is available or the context is finished.
+ * Scheduler handles and started operations borrow the context. The worker
+ * delivers accepted work and queue-full errors from ISR submissions. Task
+ * submissions report admission failures inline. Waiting for admission from
+ * an ISR or from the worker is a contract violation.
  *
- * Stop all producers and wait for any in-progress submissions to return before
- * calling finish(). finish() and destruction are owner-task
- * lifecycle operations: neither may run on the worker or in an ISR, and neither
- * may race submission. Accepted work drains before the worker exits.
+ * Stop all producers and wait for in-progress submissions before calling
+ * finish(). Only the owner task may stop or destroy the context. The worker
+ * lets in-flight work finish and completes queued operations as stopped.
  */
 class task_context {
 public:
@@ -85,6 +83,7 @@ public:
         std::uint32_t stack_size = 4096;
         UBaseType_t priority = tskIDLE_PRIORITY + 1;
         BaseType_t core_id = tskNO_AFFINITY;
+        /** Capacity of each queue for work and ISR rejection. */
         UBaseType_t queue_capacity = 8;
     };
 
@@ -113,25 +112,29 @@ public:
                     delete ("the task queue retains the operation state's address");
 
                 void start() & noexcept {
-                    switch (context_->submit({this, complete_value}, policy_)) {
-                    case detail::submission_result::accepted:
-                        return;
-                    case detail::submission_result::queue_full:
-                        execution::set_error(std::move(receiver_), schedule_error::queue_full);
-                        return;
-                    case detail::submission_result::queue_timeout:
-                        execution::set_error(std::move(receiver_), schedule_error::queue_timeout);
-                        return;
-                    case detail::submission_result::stopped:
-                        execution::set_stopped(std::move(receiver_));
-                        return;
+                    const auto outcome = context_->submit({this, complete}, policy_);
+                    if (outcome != detail::submission_result::accepted) {
+                        complete(this, outcome);
                     }
                 }
 
             private:
-                static void complete_value(void* state) noexcept {
-                    auto& self = *static_cast<operation*>(state);
-                    execution::set_value(std::move(self.receiver_));
+                static void complete(void* state, detail::submission_result outcome) noexcept {
+                    auto& receiver = static_cast<operation*>(state)->receiver_;
+                    switch (outcome) {
+                    case detail::submission_result::accepted:
+                        execution::set_value(std::move(receiver));
+                        return;
+                    case detail::submission_result::queue_full:
+                        execution::set_error(std::move(receiver), schedule_error::queue_full);
+                        return;
+                    case detail::submission_result::queue_timeout:
+                        execution::set_error(std::move(receiver), schedule_error::queue_timeout);
+                        return;
+                    case detail::submission_result::stopped:
+                        execution::set_stopped(std::move(receiver));
+                        return;
+                    }
                 }
 
                 task_context* context_;
@@ -200,7 +203,7 @@ public:
         submission_policy policy_;
     };
 
-    /** Eagerly creates the queue and persistent worker task. */
+    /** Eagerly creates the queues and persistent worker task. */
     explicit task_context(config configuration) pre(configuration.stack_size > 0)
         pre(configuration.queue_capacity > 0);
     ~task_context();
@@ -228,6 +231,8 @@ private:
     static void task_entry(void* state) noexcept;
 
     QueueHandle_t queue_ = nullptr;
+    QueueHandle_t error_queue_ = nullptr;
+    QueueSetHandle_t queue_set_ = nullptr;
     SemaphoreHandle_t completed_ = nullptr;
     TaskHandle_t task_ = nullptr;
     std::atomic_bool accepting_ = true;

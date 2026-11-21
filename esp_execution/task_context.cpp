@@ -4,26 +4,57 @@
 #include "esp_execution/freertos/task_context.hpp"
 
 #include <cstdlib>
+#include <limits>
+#include <memory>
+#include <new>
+#include <type_traits>
 
 namespace esp::execution::freertos {
 
 task_context::task_context(config configuration) {
     contract_assert(!xPortInIsrContext());
-    queue_ = xQueueCreate(configuration.queue_capacity, sizeof(detail::task_job));
-    contract_assert(queue_ != nullptr);
-    completed_ = xSemaphoreCreateBinary();
-    contract_assert(completed_ != nullptr);
+    const auto capacity = configuration.queue_capacity;
+    if (capacity > std::numeric_limits<UBaseType_t>::max() / 2) {
+        throw std::bad_alloc{};
+    }
+    using queue_owner =
+        std::unique_ptr<std::remove_pointer_t<QueueHandle_t>, decltype(&vQueueDelete)>;
+    queue_owner work{xQueueCreate(capacity, sizeof(detail::task_job)), vQueueDelete};
+    queue_owner errors{xQueueCreate(capacity, sizeof(detail::task_job)), vQueueDelete};
+    queue_owner ready{xQueueCreateSet(capacity * 2), vQueueDelete};
+    queue_owner completed{xSemaphoreCreateBinary(), vQueueDelete};
+    if (!work || !errors || !ready || !completed) {
+        throw std::bad_alloc{};
+    }
+    if (xQueueAddToSet(work.get(), ready.get()) != pdPASS ||
+        xQueueAddToSet(errors.get(), ready.get()) != pdPASS) {
+        std::abort(); // Both queues were created empty and are owned by this context.
+    }
+    queue_ = work.get();
+    error_queue_ = errors.get();
+    queue_set_ = ready.get();
+    completed_ = completed.get();
 
     const auto created =
         xTaskCreatePinnedToCore(task_entry, configuration.name, configuration.stack_size, this,
                                 configuration.priority, &task_, configuration.core_id);
-    contract_assert(created == pdPASS);
+    if (created != pdPASS) {
+        throw std::bad_alloc{};
+    }
+    work.release();
+    errors.release();
+    ready.release();
+    completed.release();
 }
 
 task_context::~task_context() {
     finish();
     xSemaphoreTake(completed_, portMAX_DELAY);
     vSemaphoreDelete(completed_);
+    xQueueRemoveFromSet(queue_, queue_set_);
+    xQueueRemoveFromSet(error_queue_, queue_set_);
+    vQueueDelete(queue_set_);
+    vQueueDelete(error_queue_);
     vQueueDelete(queue_);
 }
 
@@ -49,17 +80,22 @@ auto task_context::submit(detail::task_job job, submission_policy policy) noexce
     }
 
     if (!accepting_.load()) {
+        if (from_isr) {
+            std::abort(); // ISR producers must stop before the worker shuts down.
+        }
         return detail::submission_result::stopped;
     }
 
     if (from_isr) {
         BaseType_t task_woken = pdFALSE;
-        const auto queued = xQueueSendFromISR(queue_, &job, &task_woken);
+        if (xQueueSendFromISR(queue_, &job, &task_woken) != pdPASS &&
+            xQueueSendFromISR(error_queue_, &job, &task_woken) != pdPASS) {
+            std::abort(); // The rejected operation has no remaining completion path.
+        }
         if (task_woken != pdFALSE) {
             portYIELD_FROM_ISR(task_woken);
         }
-        return queued == pdPASS ? detail::submission_result::accepted
-                                : detail::submission_result::queue_full;
+        return detail::submission_result::accepted;
     }
     if (xQueueSend(queue_, &job, policy.wait_ticks_) != pdPASS) {
         return policy.wait_ticks_ == 0 ? detail::submission_result::queue_full
@@ -70,12 +106,19 @@ auto task_context::submit(detail::task_job job, submission_policy policy) noexce
 }
 
 void task_context::run() noexcept {
-    detail::task_job job;
-    while (xQueueReceive(queue_, &job, portMAX_DELAY) == pdPASS) {
+    for (;;) {
+        const auto ready = xQueueSelectFromSet(queue_set_, portMAX_DELAY);
+        detail::task_job job;
+        if (xQueueReceive(ready, &job, 0) != pdPASS) {
+            std::abort(); // This worker is the only consumer of the queue set.
+        }
         if (job.complete == nullptr) {
             return;
         }
-        job.complete(job.state);
+        const auto outcome = !accepting_.load()      ? detail::submission_result::stopped
+                             : ready == error_queue_ ? detail::submission_result::queue_full
+                                                     : detail::submission_result::accepted;
+        job.complete(job.state, outcome);
     }
 }
 
