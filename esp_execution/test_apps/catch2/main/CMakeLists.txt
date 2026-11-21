@@ -10,6 +10,7 @@ set(portable_sources
     "test_nonthrowing.cpp"
 )
 set(extension_sources
+    "ext/test_callback_sender.cpp"
     "ext/test_repeat.cpp"
     "ext/test_repeat_n.cpp"
     "ext/test_repeat_until.cpp"
