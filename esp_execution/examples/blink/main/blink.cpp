@@ -18,7 +18,6 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "led_strip.h"
-#include "sdkconfig.h"
 
 void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
     const auto location = violation.location();
@@ -34,8 +33,8 @@ namespace {
 namespace execution = esp::execution;
 
 constexpr auto tag = "blink";
-constexpr auto led_gpio = static_cast<gpio_num_t>(CONFIG_ESP_EXECUTION_BLINK_GPIO);
-constexpr auto blink_interval = std::chrono::milliseconds{CONFIG_ESP_EXECUTION_BLINK_PERIOD_MS};
+constexpr auto led_gpio = GPIO_NUM_38;
+constexpr auto blink_interval = std::chrono::milliseconds{500};
 static_assert(pdMS_TO_TICKS(blink_interval.count()) > 0,
               "Blink interval must be at least one FreeRTOS tick");
 

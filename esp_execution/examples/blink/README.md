@@ -4,13 +4,12 @@ This example repeatedly delays the current FreeRTOS task and toggles a WS2812 RG
 the project-owned `esp::execution::ext::repeat` extension. It logs each successful on/off transition. See
 [blink.cpp](main/blink.cpp).
 
-The default configuration targets the ESP32-S3-DevKitC-1 v1.1 RGB LED on GPIO38. For v1.0, set `ESP_EXECUTION_BLINK_GPIO` to 48 using menuconfig. `ESP_EXECUTION_BLINK_PERIOD_MS` sets the delay between toggles (default 500 ms) and must be at least one FreeRTOS tick.
+The `led_gpio` and `blink_interval` constants in the source select GPIO38 and a 500 ms interval for the ESP32-S3-DevKitC-1 v1.1 RGB LED. Use GPIO48 for v1.0. The interval must be at least one FreeRTOS tick.
 
 From the `esp_execution` directory:
 
 ```sh
 idf.py -C examples/blink set-target esp32s3
-idf.py -C examples/blink menuconfig
 idf.py -C examples/blink build flash monitor
 ```
 

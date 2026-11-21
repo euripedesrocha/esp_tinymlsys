@@ -14,7 +14,6 @@
 #include "esp_execution.hpp"
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_execution/freertos/task_context.hpp"
-#include "sdkconfig.h"
 
 // Application contract policy: report the violation and stop the application.
 void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
@@ -28,6 +27,9 @@ void handle_contract_violation(const std::contracts::contract_violation& violati
 namespace {
 
 namespace execution = esp::execution;
+
+constexpr auto led_gpio = GPIO_NUM_38;
+constexpr auto interval = std::chrono::milliseconds{500};
 
 struct describe_error {
     auto operator()(std::exception_ptr) const noexcept -> const char* {
@@ -49,7 +51,7 @@ struct describe_error {
 
 auto configure_led() -> led_strip_handle_t {
     led_strip_config_t strip{};
-    strip.strip_gpio_num = CONFIG_ESP_EXECUTION_BLINK_GPIO;
+    strip.strip_gpio_num = led_gpio;
     strip.max_leds = 1;
     strip.led_model = LED_MODEL_WS2812;
     strip.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB;
@@ -62,8 +64,9 @@ auto configure_led() -> led_strip_handle_t {
 }
 
 auto set_led(led_strip_handle_t led, bool on) noexcept -> esp_err_t {
-    if (!on)
+    if (!on) {
         return led_strip_clear(led);
+    }
     const auto result = led_strip_set_pixel(led, 0, 16, 16, 16);
     return result == ESP_OK ? led_strip_refresh(led) : result;
 }
@@ -79,7 +82,6 @@ extern "C" void app_main() {
                                            .resolution_hz = 1'000'000,
                                            .intr_priority = 0,
                                            .flags = {}}};
-    constexpr auto interval = std::chrono::milliseconds{CONFIG_ESP_EXECUTION_BLINK_PERIOD_MS};
     bool on = false;
 
     auto work = execution::idf::schedule_after(timer.get_scheduler(), interval) |
