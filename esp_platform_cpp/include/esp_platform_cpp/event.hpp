@@ -44,6 +44,8 @@ public:
     event_registration(event_registration&&) noexcept = default;
     event_registration& operator=(event_registration&&) noexcept = default;
 
+    [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(instance_); }
+
 private:
     struct deleter {
         esp_event_loop_handle_t loop;

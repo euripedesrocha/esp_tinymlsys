@@ -165,9 +165,13 @@ TEST_CASE(
         finally::returns(ESP_OK);
     {
         event_registration destination{old_loop, first_events, old_id, handle_event, &old_argument};
+        CHECK(static_cast<bool>(destination));
         {
             event_registration source{new_loop, second_events, new_id, handle_event, &new_argument};
+            CHECK(static_cast<bool>(source));
             destination = std::move(source);
+            CHECK_FALSE(static_cast<bool>(source));
+            CHECK(static_cast<bool>(destination));
         }
         // No incoming-unregister expectation exists while the moved-from source is destroyed.
         calls += event.unregister_handler_with.expect_call(new_loop, second_events, new_id,
