@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <expected>
 #include <span>
+#include <utility>
 #include <driver/i2c_master.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -36,14 +37,20 @@ public:
 
     [[nodiscard]] auto write(std::span<const std::byte> data,
                              std::chrono::milliseconds timeout) const noexcept
-        -> std::expected<void, esp_err_t>;
+        -> std::expected<void, esp_err_t> pre(!xPortInIsrContext())
+            pre(timeout >= std::chrono::milliseconds::zero())
+                pre(std::in_range<int>(timeout.count()));
     [[nodiscard]] auto read(std::span<std::byte> data,
                             std::chrono::milliseconds timeout) const noexcept
-        -> std::expected<void, esp_err_t>;
+        -> std::expected<void, esp_err_t> pre(!xPortInIsrContext())
+            pre(timeout >= std::chrono::milliseconds::zero())
+                pre(std::in_range<int>(timeout.count()));
     // A repeated START joins write and read; no STOP is inserted between them.
     [[nodiscard]] auto transmit_receive(std::span<const std::byte> command,
                                         std::span<std::byte> destination,
                                         std::chrono::milliseconds timeout) const noexcept
-        -> std::expected<void, esp_err_t>;
+        -> std::expected<void, esp_err_t> pre(!xPortInIsrContext())
+            pre(timeout >= std::chrono::milliseconds::zero())
+                pre(std::in_range<int>(timeout.count()));
 };
 } // namespace esp::platform::i2c
