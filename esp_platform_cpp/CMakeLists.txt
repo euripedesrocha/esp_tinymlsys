@@ -10,7 +10,7 @@ if((CONFIG_SOC_GPTIMER_SUPPORTED OR platform_target STREQUAL "linux")
 endif()
 # Dependencies are discovered before CONFIG_SOC_* values are loaded.
 idf_component_register(SRCS ${platform_sources} INCLUDE_DIRS "include"
-    REQUIRES freertos esp_freertos_cpp esp_event esp_driver_i2c esp_driver_gptimer esp_system
+    REQUIRES freertos log esp_event esp_driver_i2c esp_driver_gptimer esp_system
     PRIV_REQUIRES esp_hal_timg)
 if(NOT CONFIG_COMPILER_CXX_EXCEPTIONS)
     message(FATAL_ERROR "esp_platform_cpp resource creation requires CONFIG_COMPILER_CXX_EXCEPTIONS=y")
