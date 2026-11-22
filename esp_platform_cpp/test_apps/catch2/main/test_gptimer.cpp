@@ -5,10 +5,15 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 
 #include <catch2/catch_test_macros.hpp>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <sdkconfig.h>
+#if !CONFIG_FREERTOS_UNICORE
+#include <esp_timer.h>
+#endif
 
 #include "esp_freertos_cpp/semaphore.hpp"
 #include "esp_platform_cpp/gptimer.hpp"
@@ -119,27 +124,9 @@ TEST_CASE("GPTimer native teardown precedes release of periodic callback state",
     REQUIRE(correct_event.load());
 }
 
-// SPDX-FileCopyrightText: 2026 Euripedes Rocha
-// SPDX-License-Identifier: Apache-2.0
-
-#include <sdkconfig.h>
-
 #if !CONFIG_FREERTOS_UNICORE
 
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
-#include <optional>
-
-#include <catch2/catch_test_macros.hpp>
-#include <esp_timer.h>
-
-#include "esp_platform_cpp/gptimer.hpp"
-
 namespace {
-using esp::freertos::binary_semaphore;
-using esp::platform::gptimer;
-using namespace std::chrono_literals;
 
 void release(binary_semaphore& semaphore) noexcept {
     const bool released = semaphore.release();
