@@ -228,3 +228,15 @@ TEST_CASE("Move assignment releases the previous handle and empties the source",
     CHECK(previous.destroys == 1);
     CHECK(incoming.destroys == 1);
 }
+
+TEST_CASE("Resource rejects ambiguous or non-status output creators", "[resource]") {
+    constexpr auto accepts = []<auto Create>() {
+        return requires { typename esp::platform::resource<Create, destroy_status>; };
+    };
+    constexpr auto ambiguous = +[](fake_handle*, fake_handle*) -> esp_err_t { return ESP_OK; };
+    constexpr auto non_status = +[](fake_handle*) -> bool { return true; };
+
+    STATIC_REQUIRE(accepts.template operator()<create_output_last>());
+    STATIC_REQUIRE_FALSE(accepts.template operator()<ambiguous>());
+    STATIC_REQUIRE_FALSE(accepts.template operator()<non_status>());
+}

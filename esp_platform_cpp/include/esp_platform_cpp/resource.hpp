@@ -10,6 +10,7 @@
 #include <iterator>
 #include <meta>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -56,11 +57,13 @@ concept returns_handle = std::is_function_v<std::remove_pointer_t<std::remove_cv
 
 template <class Create, class Handle>
 concept outputs_handle =
-    std::is_function_v<std::remove_pointer_t<std::remove_cvref_t<Create>>> && [] consteval {
+    std::is_function_v<std::remove_pointer_t<std::remove_cvref_t<Create>>> &&
+    std::same_as<function_result_t<Create>, esp_err_t> && [] consteval {
         constexpr auto create = ^^std::remove_pointer_t<std::remove_cvref_t<Create>>;
-        return std::ranges::any_of(std::meta::parameters_of(create), [](std::meta::info parameter) {
-            return std::meta::dealias(parameter) == (^^Handle*);
-        });
+        return std::ranges::count_if(std::meta::parameters_of(create),
+                                     [](std::meta::info parameter) {
+                                         return std::meta::dealias(parameter) == (^^Handle*);
+                                     }) == 1;
     }();
 
 template <class Create, class Destroy>
