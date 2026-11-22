@@ -104,6 +104,42 @@ TEST_CASE("Event registrations unregister their own instance using the borrowed 
                  finally::returns(ESP_OK);
         event_registration registration{loop, first_events, id, handle_event, &argument};
     }
+    SECTION("wildcard registration forwards native filters on register and unregister") {
+        int loop_storage{};
+        const auto loop = reinterpret_cast<esp_event_loop_handle_t>(&loop_storage);
+        constexpr esp_event_base_t any_base = ESP_EVENT_ANY_BASE;
+        calls += event.register_handler_with.expect_call(loop, any_base, ESP_EVENT_ANY_ID,
+                                                         handle_event, &argument, _) and
+                 then::apply_arg<5>(output_instance(instance)) and finally::returns(ESP_OK);
+        calls += event.unregister_handler_with.expect_call(loop, any_base, ESP_EVENT_ANY_ID,
+                                                           instance) and
+                 finally::returns(ESP_OK);
+        event_registration registration{loop, ESP_EVENT_ANY_BASE, ESP_EVENT_ANY_ID, handle_event,
+                                        &argument};
+    }
+}
+
+TEST_CASE("Event registration failures preserve the native error without unregistering",
+          "[host][event_registration][error]") {
+    int loop_storage{}, argument{};
+    const auto loop = reinterpret_cast<esp_event_loop_handle_t>(&loop_storage);
+    constexpr esp_event_base_t any_base = ESP_EVENT_ANY_BASE;
+    constexpr std::int32_t id = 17;
+    SCOPED_EXP event.register_handler_with.expect_call(loop, any_base, id, handle_event, &argument,
+                                                       _) and
+        finally::returns(ESP_ERR_INVALID_ARG);
+    bool caught = false;
+    try {
+        event_registration registration{loop, ESP_EVENT_ANY_BASE, id, handle_event, &argument};
+    } catch (const std::system_error& exception) {
+        caught = true;
+        CHECK(exception.code().value() == ESP_ERR_INVALID_ARG);
+        CHECK(&exception.code().category() == &esp::platform::idf_category());
+        CHECK(exception.code().message() == esp_err_to_name(ESP_ERR_INVALID_ARG));
+        CHECK(std::string_view{exception.what()}.find("esp_event_handler_instance_register_with") !=
+              std::string_view::npos);
+    }
+    REQUIRE(caught);
 }
 
 TEST_CASE(

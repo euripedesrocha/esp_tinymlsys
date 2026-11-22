@@ -4,12 +4,14 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <system_error>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <esp_event.h>
 
 #include "esp_freertos_cpp/semaphore.hpp"
+#include "esp_platform_cpp/error.hpp"
 #include "esp_platform_cpp/event.hpp"
 
 namespace {
@@ -129,4 +131,50 @@ TEST_CASE("Custom event registrations preserve independent instances and borrowe
     dispatch(11);
     REQUIRE(retained.calls.load() == 3);
     REQUIRE(scoped.calls.load() == 2);
+}
+
+TEST_CASE("Wildcard event registrations use the native base and ID filters",
+          "[idf][event_loop][event_registration]") {
+    ESP_EVENT_DEFINE_BASE(other_events);
+    event_loop loop{{.queue_size = 8,
+                     .task_name = nullptr,
+                     .task_priority = 0,
+                     .task_stack_size = 0,
+                     .task_core_id = tskNO_AFFINITY}};
+    const auto handle = loop.invoke([](auto handle) { return handle; });
+    const auto dispatch = [&](esp_event_base_t base, std::int32_t id) {
+        REQUIRE(loop.invoke(esp_event_post_to, base, id, nullptr, 0, 0) == ESP_OK);
+        REQUIRE(loop.invoke(esp_event_loop_run, 0) == ESP_OK);
+    };
+    const auto count_event = [](void* argument, esp_event_base_t, std::int32_t, void*) noexcept {
+        ++*static_cast<unsigned*>(argument);
+    };
+    unsigned base_calls = 0;
+    unsigned loop_calls = 0;
+    {
+        event_registration base_filter{handle, registration_test_events, ESP_EVENT_ANY_ID,
+                                       count_event, &base_calls};
+        event_registration loop_filter{handle, ESP_EVENT_ANY_BASE, ESP_EVENT_ANY_ID, count_event,
+                                       &loop_calls};
+
+        dispatch(registration_test_events, value_event);
+        dispatch(registration_test_events, fence_event);
+        dispatch(other_events, value_event);
+        CHECK(base_calls == 2);
+        CHECK(loop_calls == 3);
+    }
+    dispatch(registration_test_events, value_event);
+    CHECK(base_calls == 2);
+    CHECK(loop_calls == 3);
+
+    bool rejected = false;
+    try {
+        event_registration invalid{handle, ESP_EVENT_ANY_BASE, value_event, count_event,
+                                   &loop_calls};
+    } catch (const std::system_error& exception) {
+        rejected = true;
+        CHECK(exception.code().value() == ESP_ERR_INVALID_ARG);
+        CHECK(&exception.code().category() == &esp::platform::idf_category());
+    }
+    REQUIRE(rejected);
 }

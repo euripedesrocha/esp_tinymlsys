@@ -5,22 +5,21 @@
 namespace esp::platform {
 event_loop::event_loop(const esp_event_loop_args_t& configuration) : base(&configuration) {}
 
-event_registration::event_registration(esp_event_base_t event_base, std::int32_t id,
+event_registration::event_registration(esp_event_base_t base, std::int32_t id,
                                        esp_event_handler_t handler, void* argument)
-    : instance_(nullptr, deleter{nullptr, event_base, id}) {
+    : instance_(nullptr, deleter{nullptr, base, id}) {
     esp_event_handler_instance_t instance = nullptr;
     detail::check_resource_result<esp_event_handler_instance_register>(
-        esp_event_handler_instance_register(event_base, id, handler, argument, &instance));
+        esp_event_handler_instance_register(base, id, handler, argument, &instance));
     instance_.reset(instance);
 }
 
-event_registration::event_registration(esp_event_loop_handle_t loop, esp_event_base_t event_base,
+event_registration::event_registration(esp_event_loop_handle_t loop, esp_event_base_t base,
                                        std::int32_t id, esp_event_handler_t handler, void* argument)
-    : instance_(nullptr, deleter{loop, event_base, id}) {
+    : instance_(nullptr, deleter{loop, base, id}) {
     esp_event_handler_instance_t instance = nullptr;
     detail::check_resource_result<esp_event_handler_instance_register_with>(
-        esp_event_handler_instance_register_with(loop, event_base, id, handler, argument,
-                                                 &instance));
+        esp_event_handler_instance_register_with(loop, base, id, handler, argument, &instance));
     instance_.reset(instance);
 }
 

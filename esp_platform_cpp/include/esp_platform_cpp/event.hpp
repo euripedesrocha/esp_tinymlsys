@@ -6,8 +6,6 @@
 #include <cstdint>
 #include <memory>
 #include <esp_event.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include "esp_platform_cpp/resource.hpp"
 
@@ -25,19 +23,18 @@ public:
     using base::operator bool;
 };
 
-// Owns one registration; the loop, base, and callback state remain borrowed.
+// Owns one registration and borrows the loop, base, and callback state.
+// Construct and destroy from task context. The callback may run during construction.
 // Destroy outside its handler to join callbacks before releasing their state.
 // Native self-unregistration defers cleanup and does not join that handler.
 class event_registration {
 
 public:
     event_registration(esp_event_base_t base, std::int32_t id, esp_event_handler_t handler,
-                       void* argument) pre(!xPortInIsrContext()) pre(base != ESP_EVENT_ANY_BASE)
-        pre(id != ESP_EVENT_ANY_ID) pre(handler != nullptr);
+                       void* argument) pre(handler != nullptr);
     event_registration(esp_event_loop_handle_t loop, esp_event_base_t base, std::int32_t id,
-                       esp_event_handler_t handler, void* argument) pre(!xPortInIsrContext())
-        pre(loop != nullptr) pre(base != ESP_EVENT_ANY_BASE) pre(id != ESP_EVENT_ANY_ID)
-            pre(handler != nullptr);
+                       esp_event_handler_t handler, void* argument) pre(loop != nullptr)
+        pre(handler != nullptr);
     ~event_registration() noexcept = default;
 
     event_registration(const event_registration&) = delete (
@@ -52,6 +49,7 @@ private:
         esp_event_loop_handle_t loop;
         esp_event_base_t base;
         std::int32_t id;
+
         void operator()(esp_event_handler_instance_t instance) const noexcept;
     };
     std::unique_ptr<void, deleter> instance_;
