@@ -15,6 +15,7 @@ set(extension_sources
     "ext/test_callback_sender.cpp"
     "ext/test_expected.cpp"
     "ext/test_sequence.cpp"
+    "ext/test_async_generator.cpp"
     "ext/test_repeat.cpp"
     "ext/test_repeat_n.cpp"
     "ext/test_repeat_until.cpp"
