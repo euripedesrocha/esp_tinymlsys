@@ -1067,3 +1067,50 @@ TEST_CASE("read_env queries receiver environments", "[environment][read_env]") {
     esp_execution_test::expect_exception_with_env<std::runtime_error>(
         read_env(read_throwing_query{}), throwing_query_env{true});
 }
+
+TEST_CASE("write_env overrides and filters receiver environments",
+          "[environment][write_env][property]") {
+    auto bound = read_env(read_alpha_query{}) | write_env(prop{read_alpha_query{}, 42});
+    STATIC_REQUIRE_FALSE(dependent_sender<decltype(bound)>);
+    STATIC_REQUIRE(sender_in<decltype(bound)>);
+    STATIC_REQUIRE(std::same_as<completion_signatures_of_t<decltype(bound)>,
+                                completion_signatures<set_value_t(int)>>);
+    esp_execution_test::expect_value(bound, 42);
+
+    const auto outer =
+        env{prop{read_alpha_query{}, 1}, prop{read_beta_query{}, 2}, prop{read_local_query{}, 3}};
+    esp_execution_test::expect_value_with_env(
+        write_env(read_env(read_alpha_query{}), prop{read_alpha_query{}, 100}), outer, 100);
+    esp_execution_test::expect_value_with_env(
+        read_env(read_beta_query{}) | write_env(prop{read_alpha_query{}, 100}), outer, 2);
+    auto local_read = read_env(read_local_query{}) | write_env(prop{read_alpha_query{}, 100});
+    STATIC_REQUIRE_FALSE(sender_in<decltype(local_read), decltype(outer)>);
+
+    esp_execution_test::expect_value_with_env(
+        read_env(read_local_query{}) | write_env(prop{read_local_query{}, 55}), outer, 55);
+
+    esp_execution_test::allocation_counts counts{};
+    esp_execution_test::counting_allocator<std::byte> alloc{counts};
+    auto read_alloc = read_env(get_allocator) | write_env(prop{get_allocator, alloc});
+    esp_execution_test::expect_value(std::move(read_alloc), alloc);
+
+    esp_execution_test::check_property(
+        "write_env overrides outer value while preserving unrelated forwarding queries",
+        [](auto& p) {
+            const int outer_a = p.template arbitrary<int>();
+            const int inner_a = p.template arbitrary<int>();
+            const int outer_b = p.template arbitrary<int>();
+            const auto outer_env =
+                env{prop{read_alpha_query{}, outer_a}, prop{read_beta_query{}, outer_b}};
+
+            auto overridden = esp_execution_test::connect_capture<int>(
+                read_env(read_alpha_query{}) | write_env(prop{read_alpha_query{}, inner_a}),
+                outer_env);
+            auto forwarded = esp_execution_test::connect_capture<int>(
+                read_env(read_beta_query{}) | write_env(prop{read_alpha_query{}, inner_a}),
+                outer_env);
+            overridden.start();
+            forwarded.start();
+            p.assert_that(overridden.value() == inner_a && forwarded.value() == outer_b);
+        });
+}

@@ -21,6 +21,7 @@
 #include "esp_execution/sender_adaptor.hpp"
 #include "esp_execution/just.hpp"
 #include "esp_execution/read_env.hpp"
+#include "esp_execution/write_env.hpp"
 #include "esp_execution/then.hpp"
 #include "esp_execution/let.hpp"
 #include "esp_execution/continues_on.hpp"
