@@ -20,6 +20,9 @@ def pytest_addoption(parser):
         "--run-on", choices=("emulator", "host", "target"), default="emulator",
         help="Execution mode: emulator, native host, or attached target",
     )
+    group.addoption("--test-filter", default="", help="Catch2 selection filter (e.g. [affine], [laws], [property])")
+    group.addoption("--virtual-i2c", action="store_true",
+                    help="Attach the emulator register device and run its I2C tests")
     parser._esp_idf_options_registered = True
 
 

@@ -9,6 +9,7 @@
 #if CONFIG_IDF_TARGET_LINUX
 
 #include <cstdlib>
+#include <vector>
 
 #include <catch2/catch_session.hpp>
 
@@ -25,7 +26,22 @@ void handle_contract_violation(const std::contracts::contract_violation& /* viol
 
 extern "C" void app_main(void) {
 #if CONFIG_IDF_TARGET_LINUX
-    std::exit(Catch::Session{}.run());
+    Catch::Session session;
+    std::vector<const char*> args{"esp_execution_catch2_tests"};
+    if (const char* filter = std::getenv("ESP_EXECUTION_CATCH2_FILTER");
+        filter != nullptr && *filter != '\0') {
+        args.push_back(filter);
+    }
+    if (const char* seed = std::getenv("ESP_EXECUTION_CATCH2_SEED");
+        seed != nullptr && *seed != '\0') {
+        args.push_back("--rng-seed");
+        args.push_back(seed);
+    }
+    const int rc = session.applyCommandLine(static_cast<int>(args.size()), args.data());
+    if (rc != 0) {
+        std::exit(rc);
+    }
+    std::exit(session.run());
 #else
     esp_console_repl_t* repl = nullptr;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();

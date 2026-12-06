@@ -64,3 +64,7 @@ set_source_files_properties(
     "test_nonthrowing.cpp" "ext/test_io_nonthrowing.cpp"
     PROPERTIES COMPILE_OPTIONS "-fno-exceptions"
 )
+
+if(IDF_TARGET STREQUAL "linux")
+    target_link_libraries(${COMPONENT_LIB} PRIVATE mimicpp::mimicpp rapidcheck)
+endif()
