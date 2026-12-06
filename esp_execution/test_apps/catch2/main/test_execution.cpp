@@ -371,6 +371,40 @@ template <class SignatureList, auto Transform>
 concept can_form_completion_storage =
     requires { typename support::completion_storage_t<SignatureList, Transform>; };
 
+struct read_alpha_query : forwarding_query_t {
+    constexpr auto operator()(const auto& e) const noexcept -> decltype(auto(e.query(*this))) {
+        return e.query(*this);
+    }
+};
+
+struct read_beta_query : forwarding_query_t {
+    constexpr auto operator()(const auto& e) const noexcept -> decltype(auto(e.query(*this))) {
+        return e.query(*this);
+    }
+};
+
+struct read_local_query {
+    constexpr auto operator()(const auto& e) const noexcept -> decltype(auto(e.query(*this))) {
+        return e.query(*this);
+    }
+};
+
+struct read_throwing_query : forwarding_query_t {
+    auto operator()(const auto& e) const -> decltype(auto(e.query(*this))) {
+        return e.query(*this);
+    }
+};
+
+struct throwing_query_env {
+    bool should_throw = false;
+    auto query(read_throwing_query) const -> int {
+        if (should_throw) {
+            throw std::runtime_error("query failed");
+        }
+        return 99;
+    }
+};
+
 } // namespace
 
 TEST_CASE("public vocabulary concepts distinguish each role", "[concepts]") {
@@ -1010,4 +1044,26 @@ TEST_CASE("sender adaptor closures compose with operator| per C++26",
         rhs.start();
         p.assert_that(lhs.value() == rhs.value());
     });
+}
+
+TEST_CASE("read_env queries receiver environments", "[environment][read_env]") {
+    using read_alpha = decltype(read_env(read_alpha_query{}));
+    STATIC_REQUIRE(dependent_sender<read_alpha>);
+    STATIC_REQUIRE_FALSE(sender_in<read_alpha>);
+    STATIC_REQUIRE_FALSE(sender_in<read_alpha, empty_env>);
+    STATIC_REQUIRE(sender_in<read_alpha, prop<read_alpha_query, int>>);
+    STATIC_REQUIRE(std::same_as<completion_signatures_of_t<read_alpha, prop<read_alpha_query, int>>,
+                                completion_signatures<set_value_t(int)>>);
+
+    esp_execution_test::expect_value_with_env(read_env(read_alpha_query{}),
+                                              prop{read_alpha_query{}, 42}, 42);
+
+    using read_throwing = decltype(read_env(read_throwing_query{}));
+    STATIC_REQUIRE(
+        std::same_as<completion_signatures_of_t<read_throwing, throwing_query_env>,
+                     completion_signatures<set_value_t(int), set_error_t(std::exception_ptr)>>);
+    esp_execution_test::expect_value_with_env(read_env(read_throwing_query{}),
+                                              throwing_query_env{false}, 99);
+    esp_execution_test::expect_exception_with_env<std::runtime_error>(
+        read_env(read_throwing_query{}), throwing_query_env{true});
 }
