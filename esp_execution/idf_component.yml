@@ -10,6 +10,10 @@ description: C++26 execution vocabulary and FreeRTOS execution resources for ESP
 examples:
   - path: examples/basic
   - path: examples/blink
+  - path: examples/gptimer_blink
+  - path: examples/gptimer_ping_pong
+  - path: examples/gptimer_periodic_blink
+  - path: examples/i2c_imu
 files:
   use_gitignore: true
 license: Apache-2.0
