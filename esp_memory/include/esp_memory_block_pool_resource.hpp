@@ -43,7 +43,26 @@ enum class number_of_blocks : std::size_t {};
 #endif
 }
 
-class block_pool_resource final : public std::pmr::memory_resource {
+namespace detail {
+class pool_metadata_base {
+protected:
+    auto metadata_resource() noexcept -> std::pmr::memory_resource* {
+#if defined(ESP_PLATFORM)
+        return &metadata_;
+#else
+        return std::pmr::new_delete_resource();
+#endif
+    }
+
+private:
+#if defined(ESP_PLATFORM)
+    resource metadata_{capabilities::internal | capabilities::addressable_8bit};
+#endif
+};
+} // namespace detail
+
+class block_pool_resource final : private detail::pool_metadata_base,
+                                  public std::pmr::memory_resource {
 #if !defined(ESP_PLATFORM) || !CONFIG_STDATOMIC_S32C1I_SPIRAM_WORKAROUND
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 #endif
@@ -97,7 +116,7 @@ public:
         available_.front().store(all_available(blocks_.size()), std::memory_order_relaxed);
     }
     ~block_pool_resource() override {
-        if (available_.front().load(std::memory_order_relaxed) != all_available(blocks_.size())) {
+        if (available_.front().load(std::memory_order_acquire) != all_available(blocks_.size())) {
             std::abort(); // Destruction with a checked-out block violates the pool lifetime.
         }
         release_blocks();
@@ -106,13 +125,6 @@ public:
     block_pool_resource& operator=(const block_pool_resource&) = delete;
 
 private:
-    auto metadata_resource() noexcept -> std::pmr::memory_resource* {
-#if defined(ESP_PLATFORM)
-        return &metadata_;
-#else
-        return std::pmr::new_delete_resource();
-#endif
-    }
     [[noreturn]] void fail(pool_failure_reason reason, std::size_t bytes, std::size_t alignment) {
         failure_({reason, bytes, alignment});
         std::abort(); // A user failure handler must not return.
@@ -182,9 +194,6 @@ private:
     std::pmr::memory_resource& upstream_;
     std::size_t block_bytes_, alignment_;
     pool_failure_handler failure_;
-#if defined(ESP_PLATFORM)
-    resource metadata_{capabilities::internal | capabilities::addressable_8bit};
-#endif
     std::pmr::vector<std::byte*> blocks_;
     std::pmr::vector<std::atomic<std::uint32_t>> available_;
 };
