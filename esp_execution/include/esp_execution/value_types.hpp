@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <concepts>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -34,7 +35,7 @@ template <class SelectedTag, class Signature, template <class...> class Tuple>
 struct gather_signature;
 
 template <class SelectedTag, class Tag, class... Arguments, template <class...> class Tuple>
-    requires(!std::is_same_v<SelectedTag, Tag>)
+    requires(!std::same_as<SelectedTag, Tag>)
 struct gather_signature<SelectedTag, Tag(Arguments...), Tuple> {
     using type = support::type_list<>;
 };

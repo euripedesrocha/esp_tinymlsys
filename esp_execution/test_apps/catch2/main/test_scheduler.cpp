@@ -1,16 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
-#include "esp_execution/just.hpp"
-#include "esp_execution/let_value.hpp"
+#include <catch2/catch_test_macros.hpp>
+
+#include "esp_execution/environment.hpp"
 #include "esp_execution/ext/repeat.hpp"
+#include "esp_execution/just.hpp"
+#include "esp_execution/let.hpp"
 #include "esp_execution/scheduler.hpp"
+#include "esp_execution/support/completion_scheduler.hpp"
+#include "esp_execution/support/environment.hpp"
 #include "esp_execution/then.hpp"
-#include "esp_execution/upon_error.hpp"
-#include "esp_execution/upon_stopped.hpp"
-#include "esp_execution_test/execution.hpp"
+#include "esp_execution_test/archetypes.hpp"
+#include "esp_execution_test/expect.hpp"
+#include "esp_execution_test/property.hpp"
+#include "esp_execution_test/schedulers.hpp"
 
 namespace {
+namespace execution = esp::execution;
 using namespace esp_execution_test;
 
 template <class Scheduler> struct immediate_schedule_sender : decltype(execution::just()) {
@@ -169,6 +176,10 @@ TEST_CASE("completion scheduler discovery accepts only const nonthrowing schedul
     STATIC_REQUIRE_FALSE(has_completion_scheduler<mutable_attributes, execution::set_value_t>);
     STATIC_REQUIRE_FALSE(has_completion_scheduler<invalid_attributes, execution::set_value_t>);
     STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::empty_env, execution::set_value_t>);
+    STATIC_REQUIRE_FALSE(std::invocable<execution::get_scheduler_t, const throwing_attributes&>);
+    STATIC_REQUIRE_FALSE(std::invocable<execution::get_scheduler_t, const mutable_attributes&>);
+    STATIC_REQUIRE_FALSE(std::invocable<execution::get_scheduler_t, const invalid_attributes&>);
+    STATIC_REQUIRE_FALSE(std::invocable<execution::get_scheduler_t, const execution::empty_env&>);
 
     int value_resource = 0;
     int error_resource = 0;
@@ -179,7 +190,7 @@ TEST_CASE("completion scheduler discovery accepts only const nonthrowing schedul
     STATIC_REQUIRE(
         std::same_as<decltype(execution::get_completion_scheduler<execution::set_value_t>(
                          attributes)),
-                     const immutable_scheduler&>);
+                     immutable_scheduler>);
     STATIC_REQUIRE(
         noexcept(execution::get_completion_scheduler<execution::set_value_t>(attributes)));
     REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(attributes) ==
@@ -206,17 +217,15 @@ TEST_CASE("schedule sender attributes preserve resource identity without startin
     REQUIRE(first.starts == 0);
     REQUIRE(second.starts == 0);
 
-    result completion;
-    auto operation =
-        execution::connect(execution::schedule(recovered), result_receiver{.state = &completion});
+    auto op = connect_capture<void, int>(execution::schedule(recovered));
     REQUIRE(first.starts == 0);
-    execution::start(operation);
+    op.start();
     REQUIRE(first.starts == 1);
-    REQUIRE(completion.values == 0);
+    REQUIRE_FALSE(op.done());
     first.deliver(completion_kind::value);
-    REQUIRE(completion.values == 1);
-    REQUIRE(completion.errors == 0);
-    REQUIRE(completion.stopped == 0);
+    REQUIRE(op.valued());
+    REQUIRE_FALSE(op.errored());
+    REQUIRE_FALSE(op.stopped());
     REQUIRE(second.starts == 0);
 }
 
@@ -231,8 +240,10 @@ TEST_CASE("adaptors preserve unaffected scheduler attributes and hide dependent 
                                           .stopped_resource = {.resource = &stopped_resource}};
     const attributed_sender source{{.pending = &pending}, attributes};
     const auto transformed = source | execution::then([]() noexcept { return 42; });
+    const auto throwing_transformed = source | execution::then([]() -> int { return 42; });
     const auto recovered_error = source | execution::upon_error([](int) noexcept {});
     const auto recovered_stop = source | execution::upon_stopped([]() noexcept {});
+    const auto throwing_stop = source | execution::upon_stopped([]() -> int { return 42; });
     const auto dependent =
         source | execution::let_value([]() noexcept { return execution::just(); });
     const auto repeated = source | execution::ext::repeat_n(0);
@@ -243,10 +254,21 @@ TEST_CASE("adaptors preserve unaffected scheduler attributes and hide dependent 
                 execution::get_env(transformed)) == attributes.error_resource);
     REQUIRE(execution::get_completion_scheduler<execution::set_stopped_t>(
                 execution::get_env(transformed)) == attributes.stopped_resource);
+    REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(
+                execution::get_env(throwing_transformed)) == attributes.value_resource);
+    REQUIRE(execution::get_completion_scheduler<execution::set_stopped_t>(
+                execution::get_env(throwing_transformed)) == attributes.stopped_resource);
+    STATIC_REQUIRE_FALSE(
+        has_completion_scheduler<execution::env_of_t<decltype(throwing_transformed)>,
+                                 execution::set_error_t>);
     REQUIRE(execution::get_completion_scheduler<execution::set_stopped_t>(
                 execution::get_env(recovered_error)) == attributes.stopped_resource);
     REQUIRE(execution::get_completion_scheduler<execution::set_error_t>(
                 execution::get_env(recovered_stop)) == attributes.error_resource);
+    STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::env_of_t<decltype(throwing_stop)>,
+                                                  execution::set_error_t>);
+    STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::env_of_t<decltype(throwing_stop)>,
+                                                  execution::set_stopped_t>);
     STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::env_of_t<decltype(recovered_error)>,
                                                   execution::set_error_t>);
     STATIC_REQUIRE_FALSE(has_completion_scheduler<execution::env_of_t<decltype(recovered_stop)>,
@@ -279,4 +301,135 @@ TEST_CASE("adaptors hide success attributes when the completion resource can cha
         has_completion_scheduler<execution::env_of_t<decltype(dependent)>, execution::set_value_t>);
     STATIC_REQUIRE_FALSE(
         has_completion_scheduler<execution::env_of_t<decltype(repeated)>, execution::set_value_t>);
+}
+
+TEST_CASE("forwarding_query controls environment query propagation", "[scheduler][environment]") {
+    struct plain_query {};
+    struct derived_query : execution::forwarding_query_t {};
+    struct custom_true_query {
+        constexpr bool query(execution::forwarding_query_t) const noexcept { return true; }
+    };
+    struct custom_false_derived : execution::forwarding_query_t {
+        constexpr bool query(execution::forwarding_query_t) const noexcept { return false; }
+    };
+    struct throwing_query {
+        constexpr bool query(execution::forwarding_query_t) const { return true; }
+    };
+    struct non_bool_query {
+        constexpr int query(execution::forwarding_query_t) const noexcept { return 1; }
+    };
+
+    STATIC_REQUIRE_FALSE(execution::forwarding_query(plain_query{}));
+    STATIC_REQUIRE(execution::forwarding_query(derived_query{}));
+    STATIC_REQUIRE(execution::forwarding_query(custom_true_query{}));
+    STATIC_REQUIRE_FALSE(execution::forwarding_query(custom_false_derived{}));
+    STATIC_REQUIRE_FALSE(std::invocable<execution::forwarding_query_t, throwing_query>);
+    STATIC_REQUIRE_FALSE(std::invocable<execution::forwarding_query_t, non_bool_query>);
+    STATIC_REQUIRE(execution::forwarding_query(execution::forwarding_query));
+    STATIC_REQUIRE(execution::forwarding_query(execution::get_allocator));
+    STATIC_REQUIRE(execution::forwarding_query(execution::get_scheduler));
+    STATIC_REQUIRE(execution::forwarding_query(execution::get_start_scheduler));
+    STATIC_REQUIRE(
+        execution::forwarding_query(execution::get_completion_scheduler<execution::set_value_t>));
+    STATIC_REQUIRE(
+        execution::forwarding_query(execution::get_completion_scheduler<execution::set_error_t>));
+    STATIC_REQUIRE(
+        execution::forwarding_query(execution::get_completion_scheduler<execution::set_stopped_t>));
+
+    struct mixed_env {
+        manual_scheduler scheduler;
+        constexpr int query(plain_query) const noexcept { return 1; }
+        constexpr int query(derived_query) const noexcept { return 2; }
+        constexpr int query(custom_true_query) const noexcept { return 3; }
+        constexpr auto
+        query(execution::get_completion_scheduler_t<execution::set_value_t>) const noexcept
+            -> manual_scheduler {
+            return scheduler;
+        }
+        constexpr auto
+        query(execution::get_completion_scheduler_t<execution::set_error_t>) const noexcept
+            -> manual_scheduler {
+            return scheduler;
+        }
+    };
+
+    struct mixed_sender {
+        mixed_env env;
+        auto get_env() const noexcept -> mixed_env { return env; }
+    };
+
+    deferred_completion state;
+    const mixed_sender source{mixed_env{manual_scheduler{&state}}};
+
+    const auto forwarded = execution::support::fwd_env_of(source);
+    STATIC_REQUIRE_FALSE(has_query<decltype(forwarded), plain_query>);
+    REQUIRE(forwarded.query(derived_query{}) == 2);
+    REQUIRE(forwarded.query(custom_true_query{}) == 3);
+    REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(forwarded) ==
+            manual_scheduler{&state});
+
+    const auto filtered =
+        execution::support::hide_completion_scheduler_attributes<execution::set_error_t>(source);
+    STATIC_REQUIRE_FALSE(has_query<decltype(filtered), plain_query>);
+    REQUIRE(filtered.query(derived_query{}) == 2);
+    REQUIRE(filtered.query(custom_true_query{}) == 3);
+    REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(filtered) ==
+            manual_scheduler{&state});
+    STATIC_REQUIRE_FALSE(has_completion_scheduler<decltype(filtered), execution::set_error_t>);
+
+    check_property(
+        "fwd_env_of and hide_completion_scheduler_attributes preserve arbitrary values",
+        [](auto& p) {
+            const int d = p.template arbitrary<int>();
+            const int c = p.template arbitrary<int>();
+            struct dynamic_env {
+                int derived_val;
+                int custom_val;
+                constexpr int query(plain_query) const noexcept { return 0; }
+                constexpr int query(derived_query) const noexcept { return derived_val; }
+                constexpr int query(custom_true_query) const noexcept { return custom_val; }
+            };
+            struct dynamic_sender {
+                dynamic_env env;
+                auto get_env() const noexcept -> dynamic_env { return env; }
+            };
+            const dynamic_sender s{dynamic_env{d, c}};
+            const auto fwd = execution::support::fwd_env_of(s);
+            const auto hid =
+                execution::support::hide_completion_scheduler_attributes<execution::set_error_t>(s);
+            p.assert_that(fwd.query(derived_query{}) == d);
+            p.assert_that(fwd.query(custom_true_query{}) == c);
+            p.assert_that(hid.query(derived_query{}) == d);
+            p.assert_that(hid.query(custom_true_query{}) == c);
+        });
+}
+
+TEST_CASE("inline_scheduler completes synchronously and satisfies infallible_scheduler",
+          "[scheduler]") {
+    STATIC_REQUIRE(execution::infallible_scheduler<execution::inline_scheduler>);
+    STATIC_REQUIRE(execution::scheduler<fallible_scheduler>);
+    STATIC_REQUIRE_FALSE(execution::infallible_scheduler<fallible_scheduler>);
+
+    constexpr execution::inline_scheduler sched{};
+    auto sndr = execution::schedule(sched);
+    REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(execution::get_env(sndr)) ==
+            sched);
+    expect_void(sndr);
+}
+
+TEST_CASE("get_start_scheduler queries only get_start_scheduler_t without falling back",
+          "[scheduler][environment]") {
+    const auto only_sched_env =
+        execution::prop{execution::get_scheduler, execution::inline_scheduler{}};
+    const auto start_sched_env =
+        execution::prop{execution::get_start_scheduler, execution::inline_scheduler{}};
+
+    STATIC_REQUIRE_FALSE(
+        std::invocable<execution::get_start_scheduler_t, const execution::empty_env&>);
+    // P3941R4: get_start_scheduler has no fallback to get_scheduler.
+    STATIC_REQUIRE_FALSE(
+        std::invocable<execution::get_start_scheduler_t, const decltype(only_sched_env)&>);
+    STATIC_REQUIRE(
+        std::invocable<execution::get_start_scheduler_t, const decltype(start_sched_env)&>);
+    REQUIRE(execution::get_start_scheduler(start_sched_env) == execution::inline_scheduler{});
 }

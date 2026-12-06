@@ -38,7 +38,7 @@ struct lifetime_record {
 // The explicit signatures also exercise reference decay and signature deduplication.
 template <class Signatures, class Complete> struct inline_sender {
     using sender_concept = execution::sender_tag;
-    template <class Env> using completion_signatures = Signatures;
+    using completion_signatures = Signatures;
     Complete complete;
     lifetime_record* lifetime = nullptr;
 

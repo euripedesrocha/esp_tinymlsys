@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
-#include "esp_execution/ext/repeat.hpp"
 #include <atomic>
 #include <exception>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -14,9 +14,10 @@
 #include <freertos/task.h>
 
 #include "esp_execution.hpp"
+#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/freertos/task_context.hpp"
 #include "esp_execution_test/freertos.hpp"
-#include "esp_execution_test/execution.hpp"
+#include "ext/repeat_test_helpers.hpp"
 
 namespace {
 
@@ -50,9 +51,12 @@ struct environment_scheduler_sender {
     std::atomic<TaskHandle_t>* connected_on;
     std::atomic<TaskHandle_t>* started_on;
 
-    template <class Env>
-    using completion_signatures = execution::completion_signatures<execution::set_value_t(
-        decltype(execution::get_scheduler(std::declval<const Env&>())))>;
+    template <class Self, class Env>
+        requires requires(const Env& env) { execution::get_scheduler(env); }
+    static consteval auto get_completion_signatures() {
+        return execution::completion_signatures<execution::set_value_t(
+            decltype(execution::get_scheduler(std::declval<const Env&>())))>{};
+    }
 
     auto connect(execution::receiver auto receiver) const {
         connected_on->store(xTaskGetCurrentTaskHandle());
@@ -129,10 +133,10 @@ TEST_CASE("repeat and its terminal error handler stay on the FreeRTOS context ta
     auto iteration = execution::schedule(context.get_scheduler()) |
                      execution::let_value([&iterations, &iteration_task]() noexcept {
                          iteration_task.store(xTaskGetCurrentTaskHandle());
-                         return esp_execution_test::iteration_sender{
+                         return esp_execution_test::repeat_helpers::iteration_sender{
                              .iterations_started = &iterations,
                              .iterations_before_terminal = value_iterations,
-                             .terminal = esp_execution_test::terminate_as::error};
+                             .terminal = esp_execution_test::repeat_helpers::terminate_as::error};
                      });
     auto work = std::move(iteration) | execution::ext::repeat() |
                 execution::continues_on(context.get_scheduler()) |
@@ -149,4 +153,42 @@ TEST_CASE("repeat and its terminal error handler stay on the FreeRTOS context ta
     REQUIRE(iteration_task.load() != caller);
     REQUIRE(iteration_task.load() == handler_task.load());
     REQUIRE(handler_task.load() == completion.completion_task.load());
+}
+
+TEST_CASE("interrupt handoff preserves upstream completions on its destination task",
+          "[freertos][handoff][completion]") {
+    clear_notifications();
+    auto* const caller = xTaskGetCurrentTaskHandle();
+    task_context context{{.name = "handoff_values", .queue_capacity = 1}};
+    completion_record completion{.waiter = caller};
+    const auto run = [&](auto work) {
+        auto operation = execution::connect(std::move(work), recording_receiver{&completion});
+        execution::start(operation);
+        wait_for_notifications(1);
+    };
+
+    SECTION("a move-only value reaches task processing") {
+        run(execution::just(std::make_unique<int>(42)) |
+            execution::continues_on(context.get_scheduler()) |
+            execution::then([](std::unique_ptr<int> value) noexcept { return *value; }));
+        REQUIRE(completion.values.load() == 1);
+        REQUIRE(completion.value.load() == 42);
+        REQUIRE(completion.errors.load() == 0);
+        REQUIRE(completion.stopped.load() == 0);
+    }
+    SECTION("an upstream error is delivered rather than treated as queue rejection") {
+        run(execution::continues_on(execution::just_error(schedule_error::queue_timeout),
+                                    context.get_scheduler()));
+        REQUIRE(completion.errors.load() == 1);
+        REQUIRE(completion.error.load() == schedule_error::queue_timeout);
+        REQUIRE(completion.values.load() == 0);
+        REQUIRE(completion.stopped.load() == 0);
+    }
+    SECTION("upstream stopped is delivered rather than treated as destination shutdown") {
+        run(execution::just_stopped() | execution::continues_on(context.get_scheduler()));
+        REQUIRE(completion.stopped.load() == 1);
+        REQUIRE(completion.values.load() == 0);
+        REQUIRE(completion.errors.load() == 0);
+    }
+    REQUIRE(completion.completion_task.load() != caller);
 }

@@ -4,34 +4,50 @@
 #pragma once
 
 #include <concepts>
+#include <type_traits>
 #include <utility>
 
 #include "esp_execution/scheduler.hpp"
+#include "esp_execution/support/environment.hpp"
 
 namespace esp::execution::support {
 
-// Filter only completion-resource attributes; a general query-forwarding model
-// is not provided. Keep unqueried environments, including references, unchanged.
+template <class Source, class CompletionTag>
+concept has_completion_scheduler = requires(const std::remove_reference_t<Source>& source) {
+    execution::get_completion_scheduler<CompletionTag>(execution::get_env(source));
+};
+
+template <class Source, class CompletionTag>
+    requires has_completion_scheduler<Source, CompletionTag>
+using completion_scheduler_of_t =
+    std::remove_cvref_t<decltype(execution::get_completion_scheduler<CompletionTag>(
+        execution::get_env(std::declval<const std::remove_reference_t<Source>&>())))>;
+
+template <class Query, class... HiddenTags>
+concept hidden_completion_scheduler_query =
+    (std::same_as<std::remove_cvref_t<Query>, get_completion_scheduler_t<HiddenTags>> || ...);
+
+// Forward all forwarding queries from upstream while suppressing the listed
+// completion-scheduler queries, preserving reference-valued environments.
 template <class Env, class... HiddenTags> struct completion_scheduler_attributes {
     Env upstream;
 
-    template <execution::detail::completion_tag Tag>
-        requires((!std::same_as<Tag, HiddenTags>) && ...) &&
-                execution::detail::completion_scheduler_provider<Env, Tag>
-    constexpr decltype(auto) query(get_completion_scheduler_t<Tag> tag) const noexcept {
-        return std::as_const(upstream).query(tag);
+    template <class Query, class... Args>
+        requires(!hidden_completion_scheduler_query<Query, HiddenTags...>) &&
+                forwarding_queryable_with<Env, Query, Args...>
+    constexpr decltype(auto) query(Query&& q, Args&&... args) const
+        noexcept(noexcept(std::as_const(upstream).query(std::forward<Query>(q),
+                                                        std::forward<Args>(args)...))) {
+        return std::as_const(upstream).query(std::forward<Query>(q), std::forward<Args>(args)...);
     }
 };
 
 template <class... HiddenTags>
-constexpr decltype(auto) hide_completion_scheduler_attributes(
-    const execution::detail::get_env_callable auto& source) noexcept {
-    using Env = env_of_t<decltype(source)>;
-    if constexpr ((execution::detail::completion_scheduler_provider<Env, HiddenTags> || ...)) {
-        return completion_scheduler_attributes<Env, HiddenTags...>{execution::get_env(source)};
-    } else {
-        return execution::get_env(source);
-    }
+constexpr auto hide_completion_scheduler_attributes(const auto& source) noexcept
+    requires std::invocable<get_env_t, decltype(source)>
+{
+    return completion_scheduler_attributes<env_of_t<decltype(source)>, HiddenTags...>{
+        execution::get_env(source)};
 }
 
 } // namespace esp::execution::support

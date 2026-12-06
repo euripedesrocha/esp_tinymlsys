@@ -1,28 +1,73 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/ext/io/operations.hpp"
-#include "esp_execution/let_value.hpp"
-#include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <array>
 #include <optional>
 #include <system_error>
-#include <array>
-#include <algorithm>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "esp_execution/ext/io/operations.hpp"
+#include "esp_execution/let.hpp"
+#include "esp_execution_test/expect.hpp"
 
 namespace {
 namespace ex = esp::execution;
-struct io_key {};
+using namespace esp_execution_test;
+struct io_key : ex::forwarding_query_t {};
+struct local_key {};
 struct environment {
     int query(io_key) const noexcept { return 42; }
+    int query(local_key) const noexcept { return 99; }
 };
+template <class Env>
+concept has_local_key =
+    requires(const std::remove_reference_t<Env>& env) { env.query(local_key{}); };
 template <class Sender> struct gated_sender {
     using sender_concept = ex::sender_tag;
     Sender source;
-    template <class Env>
-        requires requires(const Env& env) { env.query(io_key{}); }
-    using completion_signatures = ex::completion_signatures_of_t<Sender, Env>;
+    template <class Self, class Env>
+        requires requires(const std::remove_reference_t<Env>& env) { env.query(io_key{}); }
+    static consteval auto get_completion_signatures() {
+        return ex::get_completion_signatures<Sender, Env>();
+    }
     auto get_env() const noexcept { return ex::empty_env{}; }
     auto connect(ex::detail::receiver_for_sender<gated_sender> auto receiver) const {
         return ex::connect(source, std::move(receiver));
     }
+};
+template <class Sender> struct fwd_only_gated_sender {
+    using sender_concept = ex::sender_tag;
+    Sender source;
+    template <class Self, class Env>
+        requires requires(const std::remove_reference_t<Env>& env) { env.query(io_key{}); } &&
+                 (!has_local_key<Env>)
+    static consteval auto get_completion_signatures() {
+        return ex::get_completion_signatures<Sender, Env>();
+    }
+    auto get_env() const noexcept { return ex::empty_env{}; }
+    auto connect(ex::detail::receiver_for_sender<fwd_only_gated_sender> auto receiver) const {
+        return ex::connect(source, std::move(receiver));
+    }
+};
+struct fwd_env_device {
+    unsigned reads = 0;
+    auto async_read_some(std::span<std::byte> buffer) {
+        return fwd_only_gated_sender{ex::just() | ex::let_value([this, buffer]() noexcept {
+                                         ++reads;
+                                         buffer.front() = std::byte{7};
+                                         return ex::just(std::optional<std::error_code>{},
+                                                         std::size_t{1});
+                                     })};
+    }
+};
+struct ref_env_receiver {
+    using receiver_concept = ex::receiver_tag;
+    const environment* env;
+    unsigned* values;
+    auto get_env() const noexcept -> const environment& { return *env; }
+    void set_value() && noexcept { ++*values; }
+    void set_error(auto) && noexcept { FAIL_CHECK("Unexpected completion in I/O test"); }
+    void set_stopped() && noexcept { FAIL_CHECK("Unexpected completion in I/O test"); }
 };
 struct device {
     unsigned reads = 0, writes = 0;
@@ -46,19 +91,12 @@ struct native_device {
         ++factories;
         return gated_sender{ex::just() | ex::let_value([this, response]() noexcept {
                                 ++queries;
-                                for (auto& byte : response)
+                                for (auto& byte : response) {
                                     byte = std::byte{9};
+                                }
                                 return ex::just();
                             })};
     }
-};
-struct receiver {
-    using receiver_concept = ex::receiver_tag;
-    unsigned* values;
-    auto get_env() const noexcept { return environment{}; }
-    void set_value() && noexcept { ++*values; }
-    void set_error(auto) && noexcept { FAIL_CHECK("Unexpected completion in I/O test"); }
-    void set_stopped() && noexcept { FAIL_CHECK("Unexpected completion in I/O test"); }
 };
 } // namespace
 
@@ -66,128 +104,58 @@ SCENARIO("Exact I/O operations propagate the receiver environment", "[io][enviro
     GIVEN("an endpoint that acknowledges one byte at a time and requires the I/O environment") {
         device object;
         std::array<std::byte, 3> bytes{};
-        unsigned values = 0;
+        auto run_exact = [&](ex::sender auto sender, unsigned expected_reads,
+                             unsigned expected_writes, std::byte expected_fill) {
+            STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
+            STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
+            expect_void(std::move(sender), environment{});
+            CHECK(object.reads == expected_reads);
+            CHECK(object.writes == expected_writes);
+            CHECK(std::all_of(bytes.begin(), bytes.end(),
+                              [expected_fill](auto byte) { return byte == expected_fill; }));
+        };
 
         WHEN("an exact read is started directly") {
-            auto sender = ex::ext::io::async_read(object, bytes);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            ex::start(operation);
-
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.reads == 3);
-                CHECK(object.writes == 0);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{7}; }));
-            }
+            run_exact(ex::ext::io::async_read(object, bytes), 3, 0, std::byte{7});
         }
-
         WHEN("an exact write is started directly") {
-            auto sender = ex::ext::io::async_write(object, bytes);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            ex::start(operation);
-
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.reads == 0);
-                CHECK(object.writes == 3);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{0}; }));
-            }
+            run_exact(ex::ext::io::async_write(object, bytes), 0, 3, std::byte{0});
         }
-
         WHEN("an exact read follows a buffer sender") {
-            auto sender = ex::just(std::span{bytes}) | ex::ext::io::async_read(object);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            ex::start(operation);
-
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.reads == 3);
-                CHECK(object.writes == 0);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{7}; }));
-            }
+            run_exact(ex::just(std::span{bytes}) | ex::ext::io::async_read(object), 3, 0,
+                      std::byte{7});
         }
-
         WHEN("a composed query is started directly") {
-            auto sender = ex::ext::io::async_query(object, bytes, bytes);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            ex::start(operation);
-
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.reads == 3);
-                CHECK(object.writes == 3);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{7}; }));
-            }
+            run_exact(ex::ext::io::async_query(object, bytes, bytes), 3, 3, std::byte{7});
         }
-
         WHEN("a composed query follows a command and response sender") {
-            auto sender =
-                ex::just(std::span{bytes}, std::span{bytes}) | ex::ext::io::async_query(object);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            ex::start(operation);
-
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.reads == 3);
-                CHECK(object.writes == 3);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{7}; }));
-            }
+            run_exact(ex::just(std::span{bytes}, std::span{bytes}) |
+                          ex::ext::io::async_query(object),
+                      3, 3, std::byte{7});
         }
-
         WHEN("an exact write follows an exact read") {
-            auto sender = ex::ext::io::async_read(object, bytes) | ex::let_value([&object, &bytes] {
-                              return ex::ext::io::async_write(object, bytes);
-                          });
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            ex::start(operation);
-
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.reads == 3);
-                CHECK(object.writes == 3);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{7}; }));
-            }
+            run_exact(ex::ext::io::async_read(object, bytes) | ex::let_value([&object, &bytes] {
+                          return ex::ext::io::async_write(object, bytes);
+                      }),
+                      3, 3, std::byte{7});
         }
-
         WHEN("an exact read follows a predecessor requiring the same environment") {
-            auto sender =
-                gated_sender{ex::just(std::span{bytes})} | ex::ext::io::async_read(object);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
+            run_exact(gated_sender{ex::just(std::span{bytes})} | ex::ext::io::async_read(object), 3,
+                      0, std::byte{7});
+        }
+        WHEN("an exact read uses a reference-valued receiver environment") {
+            const environment env{};
+            fwd_env_device fwd_object{};
+            unsigned values = 0;
+            auto sender = ex::ext::io::async_read(fwd_object, bytes);
+            STATIC_REQUIRE(ex::sender_in<decltype(sender), const environment&>);
+            STATIC_REQUIRE_FALSE(ex::sender_in<decltype(sender), void>);
+            auto operation = ex::connect(std::move(sender), ref_env_receiver{&env, &values});
             ex::start(operation);
 
-            THEN("the receiver environment reaches every transfer and the operation completes "
-                 "once") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
+            THEN("FWD-ENV forwards io_key, filters local_key, and completes once") {
                 CHECK(values == 1);
-                CHECK(object.reads == 3);
-                CHECK(object.writes == 0);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{7}; }));
+                CHECK(fwd_object.reads == 3);
             }
         }
     }
@@ -197,81 +165,31 @@ SCENARIO("Native queries propagate the receiver environment", "[io][environment]
     GIVEN("a native query endpoint whose sender requires the receiver's I/O environment") {
         native_device object;
         std::array<std::byte, 3> bytes{};
-        unsigned values = 0;
+        auto run_native = [&](ex::sender auto sender) {
+            CHECK(object.factories == 0);
+            STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
+            STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
+            expect_void(std::move(sender), environment{});
+            CHECK(object.factories == 1);
+            CHECK(object.queries == 1);
+            CHECK(std::all_of(bytes.begin(), bytes.end(),
+                              [](auto byte) { return byte == std::byte{9}; }));
+        };
 
         WHEN("a native query is connected and started directly") {
-            auto sender = ex::ext::io::async_query(object, bytes, bytes);
-            CHECK(object.factories == 0);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            CHECK(object.factories == 0);
-            ex::start(operation);
-
-            THEN("the receiver environment enables exactly one native query") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.factories == 1);
-                CHECK(object.queries == 1);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{9}; }));
-            }
+            run_native(ex::ext::io::async_query(object, bytes, bytes));
         }
-
         WHEN("a native query follows an explicit command and response sender") {
-            auto sender =
-                ex::ext::io::async_query(ex::just(std::span{bytes}, std::span{bytes}), object);
-            CHECK(object.factories == 0);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            CHECK(object.factories == 0);
-            ex::start(operation);
-
-            THEN("the receiver environment enables exactly one native query") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.factories == 1);
-                CHECK(object.queries == 1);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{9}; }));
-            }
+            run_native(
+                ex::ext::io::async_query(ex::just(std::span{bytes}, std::span{bytes}), object));
         }
-
         WHEN("a native query follows a command and response sender using the pipe form") {
-            auto sender =
-                ex::just(std::span{bytes}, std::span{bytes}) | ex::ext::io::async_query(object);
-            CHECK(object.factories == 0);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            CHECK(object.factories == 0);
-            ex::start(operation);
-
-            THEN("the receiver environment enables exactly one native query") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.factories == 1);
-                CHECK(object.queries == 1);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{9}; }));
-            }
+            run_native(ex::just(std::span{bytes}, std::span{bytes}) |
+                       ex::ext::io::async_query(object));
         }
-
         WHEN("a native query follows a predecessor requiring the same environment") {
-            auto sender = gated_sender{ex::just(std::span{bytes}, std::span{bytes})} |
-                          ex::ext::io::async_query(object);
-            CHECK(object.factories == 0);
-            auto operation = ex::connect(std::move(sender), receiver{&values});
-            CHECK(object.factories == 0);
-            ex::start(operation);
-
-            THEN("the receiver environment enables exactly one native query") {
-                STATIC_REQUIRE(!ex::sender_in<decltype(sender)>);
-                STATIC_REQUIRE(ex::sender_in<decltype(sender), environment>);
-                CHECK(values == 1);
-                CHECK(object.factories == 1);
-                CHECK(object.queries == 1);
-                CHECK(std::all_of(bytes.begin(), bytes.end(),
-                                  [](auto byte) { return byte == std::byte{9}; }));
-            }
+            run_native(gated_sender{ex::just(std::span{bytes}, std::span{bytes})} |
+                       ex::ext::io::async_query(object));
         }
     }
 }

@@ -3,16 +3,17 @@
 
 #pragma once
 
-#include <algorithm>
 #include <atomic>
+#include <concepts>
+#include <contracts>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
-#include <new>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
@@ -20,6 +21,7 @@
 #include "esp_execution/environment.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/sender_adaptor.hpp"
+#include "esp_execution/support/operation_state.hpp"
 #include "esp_execution/support/completion_scheduler.hpp"
 #include "esp_execution/support/completion_signatures.hpp"
 #include "esp_execution/support/connect.hpp"
@@ -41,9 +43,11 @@ template <execution::sender Sender> class sender_reference {
 public:
     using sender_concept = sender_tag;
 
-    template <class Environment>
-        requires sender_in<Sender, Environment>
-    using completion_signatures = completion_signatures_of_t<Sender, Environment>;
+    template <class Self, class... Environment>
+        requires(sizeof...(Environment) <= 1)
+    static consteval auto get_completion_signatures() {
+        return execution::get_completion_signatures<Sender, Environment...>();
+    }
 
     constexpr explicit sender_reference(Sender& source) noexcept
         : source_(std::addressof(source)) {}
@@ -106,23 +110,45 @@ concept control_for =
             return requires(Control& control) {
                 {
                     control.complete_after_value(std::declval<Arguments>()...)
+                } -> std::same_as<bool>;
+            };
+        }>;
+
+template <class Control, class Sender, class Environment>
+inline constexpr bool control_nothrow_for =
+    execution::support::all_selected_completion_signatures_satisfy_v<
+        completion_signatures_of_t<Sender, Environment>, set_value_t, []<class... Arguments> {
+            return requires(Control& control) {
+                {
+                    control.complete_after_value(std::declval<Arguments>()...)
                 } noexcept -> std::same_as<bool>;
             };
         }>;
+
+template <class Sender, class Control, class Environment>
+using control_iteration_signatures = execution::support::completion_signatures_cat_t<
+    iteration_signatures<Sender, Environment>,
+    std::conditional_t<control_nothrow_for<Control, Sender, Environment>,
+                       execution::completion_signatures<>,
+                       execution::completion_signatures<set_error_t(std::exception_ptr)>>>;
 
 template <class Sender, class Control, class Environment = empty_env>
 concept repeat_compatible =
     compatible<Sender, Environment> && control_for<Control, Sender, Environment>;
 
-template <class Signature> inline constexpr std::size_t error_storage_size_v = 1;
+template <class Signature> struct error_alternative {
+    using type = execution::support::type_list<>;
+};
 
-template <class Error>
-inline constexpr std::size_t error_storage_size_v<set_error_t(Error)> = sizeof(Error);
+template <class Error> struct error_alternative<set_error_t(Error)> {
+    using type = execution::support::type_list<std::decay_t<Error>>;
+};
 
-template <class Signature> inline constexpr std::size_t error_storage_alignment_v = 1;
-
-template <class Error>
-inline constexpr std::size_t error_storage_alignment_v<set_error_t(Error)> = alignof(Error);
+template <class... Signatures>
+using error_variant_t =
+    execution::support::concat_unique_into_t<std::variant,
+                                             execution::support::type_list<std::monostate>,
+                                             typename error_alternative<Signatures>::type...>;
 
 template <class Error>
 concept storable_error_argument = storable_error<std::decay_t<Error>> &&
@@ -133,84 +159,43 @@ concept error_storable_in = requires(Storage& storage, Error&& error) {
     { storage.emplace(std::forward<Error>(error)) } noexcept -> std::same_as<void>;
 };
 
-template <class Receiver, class Signatures> class pending_error {
+template <class Signatures> class pending_error {
 public:
-    pending_error() = default;
-    pending_error(const pending_error&) =
-        delete ("pending error storage belongs to one operation state");
-    pending_error(pending_error&&) =
-        delete ("pending error storage belongs to one operation state");
-    pending_error& operator=(const pending_error&) =
-        delete ("pending error storage belongs to one operation state");
-    pending_error&
-    operator=(pending_error&&) = delete ("pending error storage belongs to one operation state");
-
     template <class Error>
     void emplace(Error&&) noexcept = delete ("the sender advertises no error completions");
 
-    void complete(Receiver&) noexcept { std::unreachable(); }
+    void complete(auto&) noexcept { std::unreachable(); }
 };
 
-template <class Receiver, class... Signatures>
+template <class... Signatures>
     requires(execution::support::count_completion_signatures_v<completion_signatures<Signatures...>,
                                                                set_error_t> != 0)
-class pending_error<Receiver, completion_signatures<Signatures...>> {
-    static constexpr std::size_t storage_size = std::max({error_storage_size_v<Signatures>...});
-    static constexpr std::size_t storage_alignment =
-        std::max({error_storage_alignment_v<Signatures>...});
-
+class pending_error<completion_signatures<Signatures...>> {
 public:
-    pending_error() = default;
-    pending_error(const pending_error&) =
-        delete ("pending error storage uniquely owns its active error");
-    pending_error(pending_error&&) =
-        delete ("pending error storage retains its error in an inline buffer");
-    pending_error& operator=(const pending_error&) =
-        delete ("pending error storage uniquely owns its active error");
-    pending_error& operator=(pending_error&&) =
-        delete ("pending error storage retains its error in an inline buffer");
-
-    ~pending_error() { reset(); }
-
     template <storable_error_argument Error>
         requires(std::same_as<set_error_t(std::decay_t<Error>), Signatures> || ...)
     void emplace(Error&& error) noexcept {
-        using stored_error = std::decay_t<Error>;
-
-        reset();
-        ::new (static_cast<void*>(storage_)) stored_error(std::forward<Error>(error));
-        destroy_ = [](void* storage) noexcept {
-            std::destroy_at(std::launder(reinterpret_cast<stored_error*>(storage)));
-        };
-        complete_ = [](void* storage, Receiver& receiver) noexcept {
-            auto* stored = std::launder(reinterpret_cast<stored_error*>(storage));
-            stored_error error(std::move(*stored));
-            std::destroy_at(stored);
-            execution::set_error(std::move(receiver), std::move(error));
-        };
+        storage_.template emplace<std::decay_t<Error>>(std::forward<Error>(error));
     }
 
-    void complete(Receiver& receiver) noexcept {
-        contract_assert(destroy_ != nullptr);
-        contract_assert(complete_ != nullptr);
-        auto complete = complete_;
-        destroy_ = nullptr;
-        complete_ = nullptr;
-        complete(storage_, receiver);
+    void complete(auto& receiver) noexcept {
+        contract_assert(!std::holds_alternative<std::monostate>(storage_));
+        std::visit(
+            [this, &receiver](auto& active) noexcept {
+                using active_type = std::decay_t<decltype(active)>;
+                if constexpr (std::same_as<active_type, std::monostate>) {
+                    std::unreachable();
+                } else {
+                    auto error = std::move(active);
+                    storage_.template emplace<std::monostate>();
+                    execution::set_error(std::move(receiver), std::move(error));
+                }
+            },
+            storage_);
     }
 
 private:
-    void reset() noexcept {
-        if (destroy_ != nullptr) {
-            destroy_(storage_);
-            destroy_ = nullptr;
-        }
-        complete_ = nullptr;
-    }
-
-    alignas(storage_alignment) std::byte storage_[storage_size];
-    void (*destroy_)(void*) noexcept = nullptr;
-    void (*complete_)(void*, Receiver&) noexcept = nullptr;
+    error_variant_t<Signatures...> storage_{};
 };
 
 struct forever_control {
@@ -245,8 +230,9 @@ public:
 
     constexpr bool complete_before_start() const noexcept { return false; }
 
-    constexpr bool complete_after_value(auto&&... values) noexcept
-        requires std::is_nothrow_invocable_r_v<bool, Predicate&, decltype(values)...>
+    constexpr bool complete_after_value(auto&&... values) noexcept(
+        std::is_nothrow_invocable_r_v<bool, Predicate&, decltype(values)...>)
+        requires std::is_invocable_r_v<bool, Predicate&, decltype(values)...>
     {
         return std::invoke(predicate_, std::forward<decltype(values)>(values)...);
     }
@@ -261,13 +247,23 @@ template <execution::sender Sender, repetition_control Control> class sender {
 public:
     using sender_concept = sender_tag;
 
-    template <class Environment>
-        requires repeat_compatible<Sender, Control, Environment>
-    using completion_signatures = execution::transform_completion_signatures<
-        iteration_signatures<Sender, Environment>,
-        std::conditional_t<Control::can_complete, execution::completion_signatures<set_value_t()>,
-                           execution::completion_signatures<>>,
-        no_value_signatures>;
+    template <class Self, class... Environment>
+        requires(sizeof...(Environment) <= 1)
+    static consteval auto get_completion_signatures() {
+        using env = execution::support::env_or_empty_t<Environment...>;
+        if constexpr (sizeof...(Environment) == 0 && dependent_sender<Sender>) {
+            throw dependent_sender_error{};
+        } else if constexpr (repeat_compatible<Sender, Control, env>) {
+            return execution::transform_completion_signatures<
+                control_iteration_signatures<Sender, Control, env>,
+                std::conditional_t<Control::can_complete,
+                                   execution::completion_signatures<set_value_t()>,
+                                   execution::completion_signatures<>>,
+                no_value_signatures>{};
+        } else {
+            throw invalid_completion_signatures_error{};
+        }
+    }
 
     constexpr sender(Sender source,
                      Control control) noexcept(std::is_nothrow_move_constructible_v<Sender> &&
@@ -282,13 +278,14 @@ public:
     }
 
 private:
-    template <class Receiver> class operation {
+    template <class Receiver>
+    class operation : public execution::support::immovable_operation<operation<Receiver>> {
         Sender source_;
-        Receiver receiver_;
+        [[no_unique_address]] Receiver receiver_;
         Control control_;
 
-        using child_signatures = iteration_signatures<Sender, env_of_t<Receiver>>;
-        using error_storage = pending_error<Receiver, child_signatures>;
+        using child_signatures = control_iteration_signatures<Sender, Control, env_of_t<Receiver>>;
+        using error_storage = pending_error<child_signatures>;
 
         class repeat_receiver {
         public:
@@ -330,23 +327,12 @@ private:
             value_completed | error_completed | stopped_completed;
 
     public:
-        using operation_state_concept = operation_state_tag;
-
         constexpr operation(Sender source, Receiver receiver, Control control) noexcept(
             std::is_nothrow_move_constructible_v<Sender> &&
             std::is_nothrow_move_constructible_v<Receiver> &&
             std::is_nothrow_move_constructible_v<Control>)
             : source_(std::move(source)), receiver_(std::move(receiver)),
               control_(std::move(control)) {}
-
-        operation(const operation&) =
-            delete ("an operation state uniquely owns its receiver and child operation");
-        operation& operator=(const operation&) =
-            delete ("an operation state uniquely owns its receiver and child operation");
-        operation(operation&&) =
-            delete ("the child receiver retains the operation state's stable address");
-        operation& operator=(operation&&) =
-            delete ("the child receiver retains the operation state's stable address");
 
         void start() & noexcept {
             if (control_.complete_before_start()) {
@@ -408,10 +394,26 @@ private:
         }
 
         void complete_iteration(auto&&... values) noexcept {
-            if (control_.complete_after_value(std::forward<decltype(values)>(values)...)) {
-                request(value_completed);
+            if constexpr (noexcept(control_.complete_after_value(
+                              std::forward<decltype(values)>(values)...))) {
+                if (control_.complete_after_value(std::forward<decltype(values)>(values)...)) {
+                    request(value_completed);
+                } else {
+                    request(iteration_pending);
+                }
             } else {
-                request(iteration_pending);
+                bool done = false;
+                try {
+                    done = control_.complete_after_value(std::forward<decltype(values)>(values)...);
+                } catch (...) {
+                    complete_error(std::current_exception());
+                    return;
+                }
+                if (done) {
+                    request(value_completed);
+                } else {
+                    request(iteration_pending);
+                }
             }
         }
 
@@ -451,23 +453,24 @@ private:
     };
 
 public:
-    constexpr auto
-    connect(execution::receiver auto receiver) && noexcept(noexcept(operation<decltype(receiver)>{
-        std::move(source_), std::move(receiver), std::move(control_)}))
-        requires execution::receiver_of<decltype(receiver),
-                                        completion_signatures<env_of_t<decltype(receiver)>>>
+    constexpr auto connect(this auto&& self, execution::receiver auto receiver) noexcept(
+        noexcept(operation<decltype(receiver)>{std::forward_like<decltype(self)>(self.source_),
+                                               std::move(receiver),
+                                               std::forward_like<decltype(self)>(self.control_)}))
+        requires std::constructible_from<
+                     Sender, decltype(std::forward_like<decltype(self)>(self.source_))> &&
+                 std::constructible_from<
+                     Control, decltype(std::forward_like<decltype(self)>(self.control_))> &&
+                 execution::sender_in<decltype(self), execution::env_of_t<decltype(receiver)>> &&
+                 execution::receiver_of<
+                     decltype(receiver),
+                     execution::completion_signatures_of_t<
+                         decltype(self), execution::env_of_t<decltype(receiver)>>> &&
+                 std::constructible_from<std::decay_t<decltype(receiver)>, decltype(receiver)>
     {
-        return operation<decltype(receiver)>{std::move(source_), std::move(receiver),
-                                             std::move(control_)};
-    }
-
-    constexpr auto connect(execution::receiver auto receiver) const& noexcept(
-        noexcept(operation<decltype(receiver)>{source_, std::move(receiver), control_}))
-        requires std::copy_constructible<Sender> && std::copy_constructible<Control> &&
-                 execution::receiver_of<decltype(receiver),
-                                        completion_signatures<env_of_t<decltype(receiver)>>>
-    {
-        return operation<decltype(receiver)>{source_, std::move(receiver), control_};
+        return operation<decltype(receiver)>{std::forward_like<decltype(self)>(self.source_),
+                                             std::move(receiver),
+                                             std::forward_like<decltype(self)>(self.control_)};
     }
 
 private:
@@ -476,7 +479,9 @@ private:
 };
 
 template <class Sender, class Control>
-constexpr auto make_sender(Sender&& source, Control&& control)
+constexpr auto make_sender(Sender&& source, Control&& control) noexcept(
+    std::is_nothrow_constructible_v<std::decay_t<Sender>, Sender> &&
+    std::is_nothrow_constructible_v<std::decay_t<Control>, Control>)
     -> sender<std::decay_t<Sender>, std::decay_t<Control>> {
     return {std::forward<Sender>(source), std::forward<Control>(control)};
 }
@@ -484,13 +489,14 @@ constexpr auto make_sender(Sender&& source, Control&& control)
 } // namespace detail::repeat
 
 struct repeat_t {
-    constexpr auto operator()(sender auto&& source) const
+    constexpr auto operator()(sender auto&& source) const noexcept(
+        std::is_nothrow_constructible_v<std::decay_t<decltype(source)>, decltype(source)>)
         -> detail::repeat::sender<std::decay_t<decltype(source)>, detail::repeat::forever_control> {
         return detail::repeat::make_sender(std::forward<decltype(source)>(source),
                                            detail::repeat::forever_control{});
     }
 
-    constexpr auto operator()() const {
+    constexpr auto operator()() const noexcept {
         return execution::support::sender_adaptor_binding{std::bind_back(*this)};
     }
 };
@@ -498,28 +504,33 @@ struct repeat_t {
 struct repeat_until_t {
     constexpr auto operator()(sender auto&& source,
                               execution::support::movable_value auto&& predicate) const
-        -> detail::repeat::sender<
-            std::decay_t<decltype(source)>,
-            detail::repeat::predicate_control<std::decay_t<decltype(predicate)>>> {
+        noexcept(
+            std::is_nothrow_constructible_v<std::decay_t<decltype(source)>, decltype(source)> &&
+            std::is_nothrow_constructible_v<std::decay_t<decltype(predicate)>, decltype(predicate)>)
+            -> detail::repeat::sender<
+                std::decay_t<decltype(source)>,
+                detail::repeat::predicate_control<std::decay_t<decltype(predicate)>>> {
         return detail::repeat::make_sender(
             std::forward<decltype(source)>(source),
             detail::repeat::predicate_control{std::forward<decltype(predicate)>(predicate)});
     }
 
-    constexpr auto operator()(execution::support::movable_value auto&& predicate) const {
+    constexpr auto operator()(execution::support::movable_value auto&& predicate) const noexcept(
+        std::is_nothrow_constructible_v<std::decay_t<decltype(predicate)>, decltype(predicate)>) {
         return execution::support::sender_adaptor_binding{
             std::bind_back(*this, std::forward<decltype(predicate)>(predicate))};
     }
 };
 
 struct repeat_n_t {
-    constexpr auto operator()(sender auto&& source, std::size_t count) const
+    constexpr auto operator()(sender auto&& source, std::size_t count) const noexcept(
+        std::is_nothrow_constructible_v<std::decay_t<decltype(source)>, decltype(source)>)
         -> detail::repeat::sender<std::decay_t<decltype(source)>, detail::repeat::count_control> {
         return detail::repeat::make_sender(std::forward<decltype(source)>(source),
                                            detail::repeat::count_control{count});
     }
 
-    constexpr auto operator()(std::size_t count) const {
+    constexpr auto operator()(std::size_t count) const noexcept {
         return execution::support::sender_adaptor_binding{std::bind_back(*this, count)};
     }
 };

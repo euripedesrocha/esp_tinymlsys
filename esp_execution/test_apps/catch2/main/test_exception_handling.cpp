@@ -1,38 +1,98 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/just.hpp"
-#include "esp_execution/let_value.hpp"
-#include "esp_execution/ext/repeat.hpp"
-#include "esp_execution/then.hpp"
-#include "esp_execution/upon_error.hpp"
-#include "esp_execution/upon_stopped.hpp"
-#include "esp_execution_test/execution.hpp"
-#include <catch2/generators/catch_generators.hpp>
 #include <exception>
 #include <functional>
 
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include "esp_execution/ext/repeat.hpp"
+#include "esp_execution/just.hpp"
+#include "esp_execution/let.hpp"
+#include "esp_execution/then.hpp"
+#include "esp_execution_test/archetypes.hpp"
+#include "esp_execution_test/expect.hpp"
+
 namespace {
+namespace execution = esp::execution;
 using namespace esp_execution_test;
+
 struct failure {
     int stage;
 };
 
-result run(execution::sender auto source) {
-    result completion;
-    auto operation = execution::connect(std::move(source), result_receiver{&completion});
-    execution::start(operation);
-    return completion;
+void check_failure_ptr(const std::exception_ptr& err, int expected_stage) {
+    REQUIRE(err != nullptr);
+    try {
+        std::rethrow_exception(err);
+    } catch (const failure& error) {
+        REQUIRE(error.stage == expected_stage);
+    }
 }
 
-void check_exception(const result& completion, int stage) {
-    REQUIRE(completion.values == 0);
-    REQUIRE(completion.errors == 1);
-    REQUIRE(completion.stopped == 0);
-    REQUIRE(completion.exception);
-    try {
-        std::rethrow_exception(completion.exception);
-    } catch (const failure& error) {
-        REQUIRE(error.stage == stage);
+struct any_value_exception_receiver {
+    using receiver_concept = execution::receiver_tag;
+
+    std::exception_ptr* captured;
+    int* completions;
+
+    void set_value(auto&&...) && noexcept {
+        ++(*completions);
+        FAIL_CHECK("Expected exception, got set_value");
     }
+    void set_error(std::exception_ptr err) && noexcept {
+        ++(*completions);
+        *captured = std::move(err);
+    }
+    void set_error(auto&&) && noexcept {
+        ++(*completions);
+        FAIL_CHECK("Expected exception_ptr, got typed error");
+    }
+    void set_stopped() && noexcept {
+        ++(*completions);
+        FAIL_CHECK("Expected exception, got set_stopped");
+    }
+};
+
+void check_exception(execution::sender auto&& source, int stage) {
+    std::exception_ptr captured{};
+    int completions = 0;
+    auto op = execution::connect(std::forward<decltype(source)>(source),
+                                 any_value_exception_receiver{&captured, &completions});
+    execution::start(op);
+    REQUIRE(completions == 1);
+    check_failure_ptr(captured, stage);
+}
+
+struct stage_destroying_receiver {
+    using receiver_concept = execution::receiver_tag;
+
+    detail::expect::destroy_hook* hook;
+    std::exception_ptr* captured;
+
+    void set_value(auto&&...) && noexcept {
+        FAIL_CHECK("Expected exception, got set_value");
+        hook->run();
+    }
+    void set_error(std::exception_ptr err) && noexcept {
+        *captured = std::move(err);
+        hook->run();
+    }
+    void set_error(auto&&) && noexcept {
+        FAIL_CHECK("Expected exception_ptr, got typed error");
+        hook->run();
+    }
+    void set_stopped() && noexcept {
+        FAIL_CHECK("Expected exception, got set_stopped");
+        hook->run();
+    }
+};
+
+void check_exception_and_destroy(execution::sender auto&& source, int stage) {
+    std::exception_ptr captured{};
+    detail::expect::destroy_hook hook{};
+    detail::expect::run_and_destroy_inline(std::forward<decltype(source)>(source),
+                                           stage_destroying_receiver{&hook, &captured}, hook);
+    check_failure_ptr(captured, stage);
 }
 
 struct retained_input {
@@ -54,7 +114,6 @@ struct connection_sender {
     int* starts;
     bool fail;
     int fail_at = 1;
-    template <class Env>
     using completion_signatures = execution::completion_signatures<execution::set_value_t(int)>;
     template <class Receiver> struct operation {
         using operation_state_concept = execution::operation_state_tag;
@@ -77,7 +136,6 @@ struct connection_sender {
 // Copying this sender is safe; moving its copy into an operation may fail.
 struct move_failing_sender {
     using sender_concept = execution::sender_tag;
-    template <class Env>
     using completion_signatures = execution::completion_signatures<execution::set_value_t()>;
 
     bool* fail_move;
@@ -130,20 +188,16 @@ void check_callable_storage(auto adaptor, execution::sender auto source) {
     const bool fail = GENERATE(false, true);
     fail_copy = copy && fail;
     fail_move = !copy && fail;
-    result completion;
     auto check_connection = [&](auto&& sender) {
         if (fail) {
-            REQUIRE_THROWS_AS(execution::connect(std::forward<decltype(sender)>(sender),
-                                                 result_receiver{&completion}),
-                              failure);
-            REQUIRE(completion.values == 0);
+            capture_state<int, int> state{};
+            REQUIRE_THROWS_AS(
+                execution::connect(std::forward<decltype(sender)>(sender),
+                                   capture_receiver<int, int, execution::empty_env>{&state, {}}),
+                failure);
+            REQUIRE(state.completions == 0);
         } else {
-            auto operation = execution::connect(std::forward<decltype(sender)>(sender),
-                                                result_receiver{&completion});
-            REQUIRE(completion.values == 0);
-            execution::start(operation);
-            REQUIRE(completion.values == 1);
-            REQUIRE(completion.value == 42);
+            expect_value(std::forward<decltype(sender)>(sender), 42);
         }
     };
     if (copy) {
@@ -151,41 +205,44 @@ void check_callable_storage(auto adaptor, execution::sender auto source) {
     } else {
         check_connection(std::move(work));
     }
-    REQUIRE(completion.errors == 0);
-    REQUIRE(completion.stopped == 0);
 }
 
-struct throwing_copy_receiver : result_receiver {
+struct throwing_copy_receiver {
+    using receiver_concept = execution::receiver_tag;
+
+    int* values;
     bool* fail_copy;
-    throwing_copy_receiver(result& completion, bool& fail) noexcept
-        : result_receiver{&completion}, fail_copy(&fail) {}
+
+    throwing_copy_receiver(int& v, bool& fail) noexcept : values(&v), fail_copy(&fail) {}
     throwing_copy_receiver(const throwing_copy_receiver& other)
-        : result_receiver(other), fail_copy(other.fail_copy) {
+        : values(other.values), fail_copy(other.fail_copy) {
         if (*fail_copy) {
             throw failure{6};
         }
     }
     throwing_copy_receiver(throwing_copy_receiver&&) noexcept = default;
+
+    void set_value(auto&&...) && noexcept { ++*values; }
+    void set_error(auto&&) && noexcept { FAIL_CHECK("Unexpected error"); }
+    void set_stopped() && noexcept { FAIL_CHECK("Unexpected stopped"); }
 };
 
 void check_receiver_copy(execution::sender auto work) {
-    result completion;
+    int values = 0;
     bool fail = GENERATE(false, true);
-    throwing_copy_receiver receiver{completion, fail};
+    throwing_copy_receiver receiver{values, fail};
     STATIC_REQUIRE(execution::receiver<throwing_copy_receiver&>);
     STATIC_REQUIRE_FALSE(noexcept(execution::connect(std::move(work), receiver)));
     STATIC_REQUIRE(noexcept(execution::connect(std::move(work), std::move(receiver))));
     if (fail) {
         REQUIRE_THROWS_AS(execution::connect(std::move(work), receiver), failure);
-        REQUIRE(completion.values == 0);
+        REQUIRE(values == 0);
     } else {
         auto operation = execution::connect(std::move(work), receiver);
-        REQUIRE(completion.values == 0);
+        REQUIRE(values == 0);
         execution::start(operation);
-        REQUIRE(completion.values == 1);
+        REQUIRE(values == 1);
     }
-    REQUIRE(completion.errors == 0);
-    REQUIRE(completion.stopped == 0);
 }
 
 struct connection_env {};
@@ -194,15 +251,35 @@ struct noncopyable_env {
     noncopyable_env(const noncopyable_env&) = delete;
 };
 
-template <class Env, bool Alternate = false> struct connection_receiver : result_receiver {
+template <class Env, bool Alternate = false> struct connection_receiver {
+    using receiver_concept = execution::receiver_tag;
+
+    capture_state<int, std::exception_ptr>* state;
     std::remove_cvref_t<Env>* environment;
+
     Env get_env() const noexcept { return *environment; }
+    void set_value(int v) && noexcept {
+        state->value.emplace(v);
+        ++state->completions;
+    }
+    void set_error(std::exception_ptr err) && noexcept {
+        state->error.emplace(std::move(err));
+        ++state->completions;
+    }
+    void set_stopped() && noexcept {
+        state->stopped = true;
+        ++state->completions;
+    }
 };
+
+template <class Env> inline constexpr bool is_reference_env_v = std::is_reference_v<Env>;
+template <class Inner>
+inline constexpr bool is_reference_env_v<execution::support::forwarding_env<Inner>> =
+    std::is_reference_v<Inner>;
 
 struct environment_connection_sender {
     using sender_concept = execution::sender_tag;
     bool fail;
-    template <class Env>
     using completion_signatures = execution::completion_signatures<execution::set_value_t(int)>;
     template <class Receiver> struct operation {
         using operation_state_concept = execution::operation_state_tag;
@@ -210,8 +287,8 @@ struct environment_connection_sender {
         void start() & noexcept { execution::set_value(std::move(receiver), 42); }
     };
     auto connect(execution::receiver auto receiver) const
-        noexcept(std::is_reference_v<execution::env_of_t<decltype(receiver)>>) {
-        if constexpr (!std::is_reference_v<execution::env_of_t<decltype(receiver)>>) {
+        noexcept(is_reference_env_v<execution::env_of_t<decltype(receiver)>>) {
+        if constexpr (!is_reference_env_v<execution::env_of_t<decltype(receiver)>>) {
             if (fail) {
                 throw failure{7};
             }
@@ -224,7 +301,7 @@ template <class Env> void check_connection_environment() {
     using first_receiver = connection_receiver<Env>;
     using second_receiver = connection_receiver<Env, true>;
     std::remove_cvref_t<Env> environment;
-    result completion;
+    capture_state<int, std::exception_ptr> state{};
     const bool fail = GENERATE(false, true);
     environment_connection_sender source{fail};
     STATIC_REQUIRE(noexcept(execution::connect(source, std::declval<first_receiver>())) ==
@@ -239,17 +316,16 @@ template <class Env> void check_connection_environment() {
                                                     execution::set_value_t(int),
                                                     execution::set_error_t(std::exception_ptr)>>);
     }
-    auto operation =
-        execution::connect(std::move(work), first_receiver{{&completion}, &environment});
-    REQUIRE(completion.values == 0);
-    REQUIRE(completion.errors == 0);
+    auto operation = execution::connect(std::move(work), first_receiver{&state, &environment});
+    REQUIRE(state.completions == 0);
     execution::start(operation);
     if (!std::is_reference_v<Env> && fail) {
-        check_exception(completion, 7);
+        REQUIRE(state.error.has_value());
+        check_failure_ptr(*state.error, 7);
     } else {
-        REQUIRE(completion.values == 1);
-        REQUIRE(completion.value == 42);
-        REQUIRE(completion.errors == 0);
+        REQUIRE(state.value.has_value());
+        REQUIRE(*state.value == 42);
+        REQUIRE_FALSE(state.error.has_value());
     }
 }
 } // namespace
@@ -274,6 +350,15 @@ TEST_CASE("initial connection may copy a nonthrowing movable receiver", "[connec
         check_receiver_copy(execution::just() |
                             execution::let_value([]() noexcept { return execution::just(42); }));
     }
+    SECTION("let_error") {
+        check_receiver_copy(execution::just_error(7) | execution::let_error([](int&) noexcept {
+                                return execution::just(42);
+                            }));
+    }
+    SECTION("let_stopped") {
+        check_receiver_copy(execution::just_stopped() |
+                            execution::let_stopped([]() noexcept { return execution::just(42); }));
+    }
     SECTION("repeat_n") { check_receiver_copy(execution::ext::repeat_n(execution::just(), 1)); }
 }
 
@@ -281,20 +366,15 @@ TEST_CASE("Connecting a copied repeat sender propagates failures while moving it
           "[repeat][connect][exceptions]") {
     bool fail_move = false;
     const auto work = execution::ext::repeat_n(move_failing_sender{fail_move}, 1);
-    result completion;
-    STATIC_REQUIRE_FALSE(noexcept(execution::connect(work, result_receiver{&completion})));
+    using receiver_t = capture_receiver<void, std::exception_ptr, execution::empty_env>;
+    STATIC_REQUIRE_FALSE(noexcept(execution::connect(work, std::declval<receiver_t>())));
 
-    SECTION("the copied sender is moved successfully") {
-        auto operation = execution::connect(work, result_receiver{&completion});
-        execution::start(operation);
-        CHECK(completion.values == 1);
-        CHECK(completion.errors == 0);
-    }
+    SECTION("the copied sender is moved successfully") { expect_void(work); }
     SECTION("moving the copied sender throws") {
         fail_move = true;
-        REQUIRE_THROWS_AS(execution::connect(work, result_receiver{&completion}), failure);
-        CHECK(completion.values == 0);
-        CHECK(completion.errors == 0);
+        capture_state<void, std::exception_ptr> state{};
+        REQUIRE_THROWS_AS(execution::connect(work, receiver_t{&state, {}}), failure);
+        CHECK(state.completions == 0);
     }
 }
 
@@ -315,19 +395,19 @@ TEST_CASE("continuations report callable exceptions through set_error",
                 execution::completion_signatures_of_t<decltype(work)>,
                 execution::completion_signatures<execution::set_value_t(int),
                                                  execution::set_error_t(std::exception_ptr)>>);
-        check_exception(run(std::move(work)), 1);
+        check_exception(std::move(work), 1);
     }
     SECTION("then with a void result") {
-        check_exception(run(execution::just() | execution::then([] { throw failure{2}; })), 2);
+        check_exception(execution::just() | execution::then([] { throw failure{2}; }), 2);
     }
     SECTION("upon_error") {
-        check_exception(run(execution::just_error(1) |
-                            execution::upon_error([](int) -> int { throw failure{3}; })),
+        check_exception(execution::just_error(1) |
+                            execution::upon_error([](int) -> int { throw failure{3}; }),
                         3);
     }
     SECTION("upon_stopped") {
-        check_exception(run(execution::just_stopped() |
-                            execution::upon_stopped([]() -> int { throw failure{4}; })),
+        check_exception(execution::just_stopped() |
+                            execution::upon_stopped([]() -> int { throw failure{4}; }),
                         4);
     }
     SECTION("an unselected channel does not invoke the callable") {
@@ -335,10 +415,7 @@ TEST_CASE("continuations report callable exceptions through set_error",
             execution::just_error(7) | execution::then([](int) -> int { throw failure{5}; });
         STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<decltype(work)>,
                                     execution::completion_signatures<execution::set_error_t(int)>>);
-        auto completion = run(std::move(work));
-        REQUIRE(completion.errors == 1);
-        REQUIRE(completion.error == 7);
-        REQUIRE_FALSE(completion.exception);
+        expect_error(std::move(work), 7);
     }
     SECTION("existing exception signatures are deduplicated") {
         auto work = execution::just_error(std::exception_ptr{}) |
@@ -348,7 +425,7 @@ TEST_CASE("continuations report callable exceptions through set_error",
                 execution::completion_signatures_of_t<decltype(work)>,
                 execution::completion_signatures<execution::set_value_t(int),
                                                  execution::set_error_t(std::exception_ptr)>>);
-        check_exception(run(std::move(work)), 6);
+        check_exception(std::move(work), 6);
     }
 }
 
@@ -365,9 +442,7 @@ TEST_CASE("let_value catches input storage and callable failures",
                     ++calls;
                     throw failure{2};
                 });
-    auto completion =
-        run_and_destroy(std::move(work), [](auto& operation) { execution::start(operation); });
-    check_exception(completion, fail_copy ? 1 : 2);
+    check_exception_and_destroy(std::move(work), fail_copy ? 1 : 2);
     REQUIRE(calls == (fail_copy ? 0 : 1));
     REQUIRE(live == 1);
 }
@@ -383,33 +458,78 @@ TEST_CASE("let_value catches dependent connection failures after start",
         std::same_as<execution::completion_signatures_of_t<decltype(work)>,
                      execution::completion_signatures<execution::set_value_t(int),
                                                       execution::set_error_t(std::exception_ptr)>>);
-    result completion;
-    auto operation = execution::connect(std::move(work), result_receiver{&completion});
+    auto op = connect_capture<int, std::exception_ptr>(std::move(work));
     REQUIRE(factories == 0);
     REQUIRE(connections == 0);
-    execution::start(operation);
-    check_exception(completion, 3);
+    op.start();
+    REQUIRE(op.errored());
+    check_failure_ptr(op.error(), 3);
     REQUIRE(factories == 1);
     REQUIRE(connections == 1);
     REQUIRE(starts == 0);
+}
+
+TEST_CASE("let_error and let_stopped catch callable and dependent connection failures",
+          "[let_error][let_stopped][exceptions]") {
+    SECTION("let_error throwing callable") {
+        auto work =
+            execution::just_error(1) |
+            execution::let_error([](int&) -> decltype(execution::just(0)) { throw failure{2}; });
+        STATIC_REQUIRE(
+            std::same_as<
+                execution::completion_signatures_of_t<decltype(work)>,
+                execution::completion_signatures<execution::set_value_t(int),
+                                                 execution::set_error_t(std::exception_ptr)>>);
+        check_exception(std::move(work), 2);
+    }
+    SECTION("let_error throwing dependent connect") {
+        int connections = 0, starts = 0;
+        auto work = execution::just_error(1) | execution::let_error([&](int&) noexcept {
+                        return connection_sender{&connections, &starts, true};
+                    });
+        check_exception(std::move(work), 3);
+        REQUIRE(connections == 1);
+        REQUIRE(starts == 0);
+    }
+    SECTION("let_stopped throwing callable") {
+        auto work =
+            execution::just_stopped() |
+            execution::let_stopped([]() -> decltype(execution::just(0)) { throw failure{4}; });
+        STATIC_REQUIRE(
+            std::same_as<
+                execution::completion_signatures_of_t<decltype(work)>,
+                execution::completion_signatures<execution::set_value_t(int),
+                                                 execution::set_error_t(std::exception_ptr)>>);
+        check_exception(std::move(work), 4);
+    }
+    SECTION("let_stopped throwing dependent connect") {
+        int connections = 0, starts = 0;
+        auto work = execution::just_stopped() | execution::let_stopped([&]() noexcept {
+                        return connection_sender{&connections, &starts, true};
+                    });
+        check_exception(std::move(work), 3);
+        REQUIRE(connections == 1);
+        REQUIRE(starts == 0);
+    }
 }
 
 TEST_CASE("initial connection exceptions propagate to the caller", "[let_value][exceptions]") {
     int connections = 0, starts = 0;
     auto work = execution::let_value(connection_sender{&connections, &starts, true},
                                      [](int& value) noexcept { return execution::just(value); });
-    result completion;
-    REQUIRE_THROWS_AS(execution::connect(std::move(work), result_receiver{&completion}), failure);
+    capture_state<int, std::exception_ptr> state{};
+    REQUIRE_THROWS_AS(
+        execution::connect(
+            std::move(work),
+            capture_receiver<int, std::exception_ptr, execution::empty_env>{&state, {}}),
+        failure);
     REQUIRE(connections == 1);
     REQUIRE(starts == 0);
-    REQUIRE(completion.errors == 0);
-    REQUIRE(completion.values == 0);
+    REQUIRE(state.completions == 0);
 }
 
 TEST_CASE("exception completions may destroy their operation", "[then][exceptions][lifecycle]") {
-    auto completion = run_and_destroy(execution::just() | execution::then([] { throw failure{1}; }),
-                                      [](auto& operation) { execution::start(operation); });
-    check_exception(completion, 1);
+    check_exception_and_destroy(execution::just() | execution::then([] { throw failure{1}; }), 1);
 }
 
 TEST_CASE("repetition reports child connection failures",
@@ -417,10 +537,10 @@ TEST_CASE("repetition reports child connection failures",
     const int fail_at = GENERATE(1, 3);
     int connections = 0, starts = 0;
     connection_sender source{&connections, &starts, true, fail_at};
-    SECTION("repeat") { check_exception(run(execution::ext::repeat(source)), 3); }
+    SECTION("repeat") { check_exception(execution::ext::repeat(source), 3); }
     SECTION("repeat_until") {
-        check_exception(
-            run(execution::ext::repeat_until(source, [](int) noexcept { return false; })), 3);
+        check_exception(execution::ext::repeat_until(source, [](int) noexcept { return false; }),
+                        3);
     }
     SECTION("repeat_n with destruction on error") {
         auto work = execution::ext::repeat_n(source, 3);
@@ -429,9 +549,7 @@ TEST_CASE("repetition reports child connection failures",
                 execution::completion_signatures_of_t<decltype(work)>,
                 execution::completion_signatures<execution::set_value_t(),
                                                  execution::set_error_t(std::exception_ptr)>>);
-        check_exception(
-            run_and_destroy(std::move(work), [](auto& operation) { execution::start(operation); }),
-            3);
+        check_exception_and_destroy(std::move(work), 3);
     }
     REQUIRE(connections == fail_at);
     REQUIRE(starts == fail_at - 1);

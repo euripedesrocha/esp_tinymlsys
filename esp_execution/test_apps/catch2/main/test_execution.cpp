@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <concepts>
+#include <functional>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 #include <type_traits>
@@ -14,6 +16,10 @@
 #include "esp_execution/support/completion_signatures.hpp"
 #include "esp_execution/support/completion_storage.hpp"
 #include "esp_execution/support/sender_adaptor.hpp"
+#include "esp_execution_test/archetypes.hpp"
+#include "esp_execution_test/expect.hpp"
+#include "esp_execution_test/property.hpp"
+#include "esp_execution_test/schedulers.hpp"
 
 namespace {
 
@@ -124,8 +130,12 @@ struct invalid_completion_receiver {
     void set_stopped() && {}
 };
 
+struct custom_env_query : forwarding_query_t {};
+
 struct custom_env {
     int value;
+
+    constexpr auto query(custom_env_query) const noexcept -> int { return value; }
 };
 
 struct throwing_env_receiver {
@@ -176,20 +186,18 @@ struct sender_without_signatures {
 struct minimal_sender {
     using sender_concept = sender_tag;
 
-    template <class Env>
     using completion_signatures = esp::execution::completion_signatures<set_value_t()>;
 };
 
 struct malformed_signatures_sender {
     using sender_concept = sender_tag;
 
-    template <class Env> using completion_signatures = esp::execution::completion_signatures<int>;
+    using completion_signatures = esp::execution::completion_signatures<int>;
 };
 
 struct multi_signature_sender {
     using sender_concept = sender_tag;
 
-    template <class Env>
     using completion_signatures =
         esp::execution::completion_signatures<set_value_t(int), set_value_t(int, int),
                                               set_error_t(int), set_stopped_t()>;
@@ -198,7 +206,6 @@ struct multi_signature_sender {
 template <bool IsNoexcept> struct connect_sender {
     using sender_concept = sender_tag;
 
-    template <class Env>
     using completion_signatures = esp::execution::completion_signatures<set_value_t()>;
 
     constexpr auto connect(receiver auto&&) && noexcept(IsNoexcept) { return simple_operation{}; }
@@ -222,7 +229,7 @@ class environment_observing_sender {
 
         void start() & noexcept {
             const auto environment = esp::execution::get_env(receiver_);
-            esp::execution::set_value(std::move(receiver_), environment.value);
+            esp::execution::set_value(std::move(receiver_), environment.query(custom_env_query{}));
         }
 
     private:
@@ -234,7 +241,6 @@ public:
 
     explicit environment_observing_sender(int attribute) : attribute_(attribute) {}
 
-    template <class Env>
     using completion_signatures = esp::execution::completion_signatures<set_value_t(int)>;
 
     custom_env get_env() const noexcept { return {attribute_}; }
@@ -270,7 +276,7 @@ struct uniform_signature_callable {
     int operator()(int first, int second) const noexcept { return first + second; }
 };
 
-struct noninvocable_callable {};
+using esp_execution_test::noninvocable_callable;
 
 struct move_only_callable {
     explicit move_only_callable(std::unique_ptr<int> increment) : increment(std::move(increment)) {}
@@ -763,317 +769,245 @@ TEST_CASE("library operation states cannot be copied or moved", "[operation_stat
     STATIC_REQUIRE_FALSE(std::is_move_assignable_v<one_operation>);
 }
 
-TEST_CASE("connect creates an operation without starting it", "[lifecycle]") {
-    probe result;
-    auto sender = just(42);
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    REQUIRE(result.completions() == 0);
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.values == 1);
-    REQUIRE(result.first == 42);
-}
-
-TEST_CASE("just sends zero, one, and multiple values", "[just]") {
-    probe result;
-
-    SECTION("zero values") {
-        auto operation = connect(just(), probe_receiver{&result});
-        start(operation);
-
-        REQUIRE(result.completions() == 1);
-        REQUIRE(result.values == 1);
-        REQUIRE(result.arity == 0);
+TEST_CASE("just, just_error, and just_stopped deliver values/errors/stopped lazily",
+          "[just][just_error][just_stopped][lifecycle]") {
+    using namespace esp_execution_test;
+    SECTION("connect does not start until start() is called") {
+        auto op = connect_capture<int>(just(42));
+        REQUIRE_FALSE(op.done());
+        op.start();
+        REQUIRE((op.valued() && op.value() == 42));
     }
-
-    SECTION("one value") {
-        auto operation = connect(just(7), probe_receiver{&result});
-        start(operation);
-
-        REQUIRE(result.completions() == 1);
-        REQUIRE(result.values == 1);
-        REQUIRE(result.arity == 1);
-        REQUIRE(result.first == 7);
+    SECTION("just sends zero, one, and multiple values and move-only rvalues") {
+        expect_void(just());
+        expect_value(just(7), 7);
+        expect_value(just(7, 9), 7, 9);
+        auto op = connect_capture<std::unique_ptr<int>>(just(std::make_unique<int>(31)));
+        op.start();
+        REQUIRE((op.valued() && *op.value() == 31));
     }
+    SECTION("just_error and just_stopped complete on start") {
+        auto err_op = connect_capture<void, int>(just_error(17));
+        REQUIRE_FALSE(err_op.done());
+        err_op.start();
+        REQUIRE((err_op.errored() && err_op.error() == 17));
 
-    SECTION("multiple values") {
-        auto operation = connect(just(7, 9), probe_receiver{&result});
-        start(operation);
-
-        REQUIRE(result.completions() == 1);
-        REQUIRE(result.values == 1);
-        REQUIRE(result.arity == 2);
-        REQUIRE(result.first == 7);
-        REQUIRE(result.second == 9);
+        auto stop_op = connect_capture<void>(just_stopped());
+        REQUIRE_FALSE(stop_op.done());
+        stop_op.start();
+        REQUIRE(stop_op.stopped());
+    }
+    SECTION("just moves storage once into sender and once into operation state") {
+        probe result;
+        int moves = 0;
+        auto sender = just(move_counted{&moves});
+        REQUIRE(moves == 1);
+        auto op = connect(std::move(sender), probe_receiver{&result});
+        REQUIRE(moves == 2);
+        start(op);
+        REQUIRE((moves == 2 && result.completions() == 1));
+    }
+    SECTION("copyable just sender creates independent operation states") {
+        const auto sender = just(42);
+        expect_value(sender, 42);
+        expect_value(sender, 42);
     }
 }
 
-TEST_CASE("just_error sends one error on start", "[just_error]") {
-    probe result;
-    auto operation = connect(just_error(17), probe_receiver{&result});
+TEST_CASE("then transforms values lazily, supports pipes/move-only/bypass, and runs inline",
+          "[then][lifecycle][environment]") {
+    using namespace esp_execution_test;
+    SECTION("transforms value lazily and maps void to empty completion") {
+        int calls = 0, observed = 0;
+        auto sender = then(just(40), [&calls](int v) noexcept {
+            ++calls;
+            return v + 2;
+        });
+        REQUIRE(calls == 0);
+        auto op = connect_capture<int>(std::move(sender));
+        REQUIRE((calls == 0 && !op.done()));
+        op.start();
+        REQUIRE((calls == 1 && op.valued() && op.value() == 42));
 
-    REQUIRE(result.completions() == 0);
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.errors == 1);
-    REQUIRE(result.error == 17);
-}
-
-TEST_CASE("just_stopped sends stopped on start", "[just_stopped]") {
-    probe result;
-    auto operation = connect(just_stopped(), probe_receiver{&result});
-
-    REQUIRE(result.completions() == 0);
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.stopped == 1);
-}
-
-TEST_CASE("just delivers move-only values as rvalues", "[just]") {
-    probe result;
-    auto operation = connect(just(std::make_unique<int>(31)), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.values == 1);
-    REQUIRE(result.first == 31);
-}
-
-TEST_CASE("just moves storage once into the sender and operation state", "[just][lifecycle]") {
-    probe result;
-    int moves = 0;
-    move_counted value{&moves};
-
-    auto sender = just(std::move(value));
-    REQUIRE(moves == 1);
-
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-    REQUIRE(moves == 2);
-
-    start(operation);
-
-    REQUIRE(moves == 2);
-    REQUIRE(result.completions() == 1);
-}
-
-TEST_CASE("a copyable just sender creates independent operation states", "[just][lifecycle]") {
-    probe first_result;
-    probe second_result;
-    const auto sender = just(42);
-
-    auto first = connect(sender, probe_receiver{&first_result});
-    auto second = connect(sender, probe_receiver{&second_result});
-
-    start(first);
-    start(second);
-
-    REQUIRE(first_result.completions() == 1);
-    REQUIRE(first_result.first == 42);
-    REQUIRE(second_result.completions() == 1);
-    REQUIRE(second_result.first == 42);
-}
-
-TEST_CASE("then transforms a value and remains lazy", "[then]") {
-    probe result;
-    int callable_calls = 0;
-    auto sender = then(just(40), [&callable_calls](int value) noexcept {
-        callable_calls += 1;
-        return value + 2;
-    });
-
-    REQUIRE(callable_calls == 0);
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-    REQUIRE(callable_calls == 0);
-    REQUIRE(result.completions() == 0);
-
-    start(operation);
-
-    REQUIRE(callable_calls == 1);
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.first == 42);
-}
-
-TEST_CASE("then maps void results to an empty value completion", "[then]") {
-    probe result;
-    int observed = 0;
-    auto sender = then(just(5), [&observed](int value) noexcept { observed = value; });
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(observed == 5);
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.values == 1);
-    REQUIRE(result.arity == 0);
-}
-
-TEST_CASE("then supports pipe syntax and multiple input values", "[then]") {
-    probe result;
-    auto sender =
-        just(20, 22) | then([](int first, int second) noexcept { return first + second; });
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.first == 42);
-}
-
-TEST_CASE("a copyable then closure supports direct calls and repeated piping", "[then]") {
-    probe first_result;
-    probe second_result;
-    const auto increment = then(increment_callable{});
-
-    auto first_sender = increment(just(40));
-    auto second_sender = just(41) | increment;
-    auto first = connect(std::move(first_sender), probe_receiver{&first_result});
-    auto second = connect(std::move(second_sender), probe_receiver{&second_result});
-
-    start(first);
-    start(second);
-
-    REQUIRE(first_result.completions() == 1);
-    REQUIRE(first_result.first == 41);
-    REQUIRE(second_result.completions() == 1);
-    REQUIRE(second_result.first == 42);
-}
-
-TEST_CASE("an rvalue then closure transfers a move-only callable", "[then]") {
-    probe result;
-    auto add = then(move_only_callable{std::make_unique<int>(2)});
-    auto sender = just(40) | std::move(add);
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.first == 42);
-}
-
-TEST_CASE("then delivers move-only results as rvalues", "[then]") {
-    probe result;
-    auto sender =
-        then(just(40), [](int value) noexcept { return std::make_unique<int>(value + 2); });
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.first == 42);
-}
-
-TEST_CASE("then forwards move-only inputs to its callable", "[then]") {
-    probe result;
-
-    SECTION("value result") {
-        auto sender = just(std::make_unique<int>(40)) |
-                      then([](std::unique_ptr<int> value) noexcept { return *value + 2; });
-        auto operation = connect(std::move(sender), probe_receiver{&result});
-
-        start(operation);
-
-        REQUIRE(result.first == 42);
-        REQUIRE(result.arity == 1);
+        expect_void(then(just(5), [&observed](int v) noexcept { observed = v; }));
+        REQUIRE(observed == 5);
     }
+    SECTION("supports pipe syntax, multi-arg inputs, copyable and move-only closures") {
+        expect_value(just(20, 22) | then([](int a, int b) noexcept { return a + b; }), 42);
 
-    SECTION("void result") {
+        const auto increment = then(increment_callable{});
+        expect_value(increment(just(40)), 41);
+        expect_value(just(41) | increment, 42);
+
+        auto add = then(move_only_callable{std::make_unique<int>(2)});
+        expect_value(just(40) | std::move(add), 42);
+    }
+    SECTION("forwards move-only inputs and delivers move-only results") {
+        auto out_op = connect_capture<std::unique_ptr<int>>(
+            then(just(40), [](int v) noexcept { return std::make_unique<int>(v + 2); }));
+        out_op.start();
+        REQUIRE((out_op.valued() && *out_op.value() == 42));
+
+        expect_value(just(std::make_unique<int>(40)) |
+                         then([](std::unique_ptr<int> v) noexcept { return *v + 2; }),
+                     42);
+
         int observed = 0;
-        auto sender = just(std::make_unique<int>(42)) |
-                      then([&observed](std::unique_ptr<int> value) noexcept { observed = *value; });
-        auto operation = connect(std::move(sender), probe_receiver{&result});
-
-        start(operation);
-
+        expect_void(just(std::make_unique<int>(42)) |
+                    then([&observed](std::unique_ptr<int> v) noexcept { observed = *v; }));
         REQUIRE(observed == 42);
-        REQUIRE(result.arity == 0);
     }
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.values == 1);
+    SECTION("copyable then sender creates independent operation states") {
+        int calls = 0;
+        const auto sender = then(just(40), [&calls](int v) noexcept {
+            ++calls;
+            return v + 1;
+        });
+        expect_value(sender, 41);
+        expect_value(sender, 41);
+        REQUIRE(calls == 2);
+    }
+    SECTION("errors and stopped bypass then without requiring a value callable") {
+        expect_error(then(just_error(17), noninvocable_callable{}), 17);
+        expect_stopped(then(just_stopped(), noninvocable_callable{}));
+    }
+    SECTION("forwards sender and receiver environments") {
+        auto sender = then(environment_observing_sender{7}, increment_callable{});
+        REQUIRE(get_env(sender).query(custom_env_query{}) == 7);
+        probe result;
+        auto op = connect(std::move(sender), custom_env_receiver{&result, 41});
+        start(op);
+        REQUIRE((result.completions() == 1 && result.first == 42));
+    }
+    SECTION("completes synchronously on the thread calling start") {
+        execution_context_id starting_context, callable_context, completion_context;
+        std::thread worker([&] {
+            starting_context = current_execution_context();
+            auto op = connect(just(3) | then([&callable_context](int v) noexcept {
+                                  callable_context = current_execution_context();
+                                  return v;
+                              }),
+                              thread_recording_receiver{&completion_context});
+            start(op);
+        });
+        worker.join();
+        REQUIRE((callable_context == starting_context && completion_context == starting_context));
+    }
 }
 
-TEST_CASE("a copyable then sender creates independent operation states", "[then][lifecycle]") {
-    probe first_result;
-    probe second_result;
-    int callable_calls = 0;
-    const auto sender = then(just(40), [&callable_calls](int value) noexcept {
-        callable_calls += 1;
-        return value + 1;
+TEST_CASE("execution::prop and execution::env compose and override queries left-to-right",
+          "[environment][nonthrowing]") {
+    struct q_a {};
+    struct q_b {};
+    struct q_a_derived : q_a {};
+    struct q_multi {};
+    struct multi_env {
+        constexpr auto query(q_multi, int x, int y) const noexcept -> int { return x + y; }
+    };
+    struct noncopyable_sub_env {
+        int value;
+        explicit noncopyable_sub_env(int v) noexcept : value(v) {}
+        noncopyable_sub_env(const noncopyable_sub_env&) = delete;
+        noncopyable_sub_env(noncopyable_sub_env&&) = delete;
+        auto query(q_a) const noexcept -> int { return value; }
+    };
+
+    // prop answers its exact query tag, returns const ValueType&, and applies EBO to QueryTag.
+    const prop p_a{q_a{}, 10};
+    STATIC_REQUIRE(sizeof(decltype(p_a)) == sizeof(int));
+    STATIC_REQUIRE(std::same_as<decltype(p_a.query(q_a{})), const int&>);
+    STATIC_REQUIRE(noexcept(p_a.query(q_a{})));
+    auto can_query = []<class E, class Q>(std::type_identity<E>, std::type_identity<Q>) {
+        return requires(const E& e, const Q& q) { e.query(q); };
+    };
+    STATIC_REQUIRE_FALSE(can_query(std::type_identity<decltype(p_a)>{}, std::type_identity<q_b>{}));
+    STATIC_REQUIRE_FALSE(
+        can_query(std::type_identity<decltype(p_a)>{}, std::type_identity<q_a_derived>{}));
+    REQUIRE(p_a.query(q_a{}) == 10);
+
+    // prop unwraps std::reference_wrapper to a reference.
+    int backing = 5;
+    const prop p_ref{q_a{}, std::ref(backing)};
+    STATIC_REQUIRE(std::same_as<decltype(p_ref.query(q_a{})), int&>);
+    p_ref.query(q_a{}) = 12;
+    REQUIRE(backing == 12);
+
+    // env<> answers no queries.
+    const env<> empty{};
+    STATIC_REQUIRE_FALSE(
+        can_query(std::type_identity<decltype(empty)>{}, std::type_identity<q_a>{}));
+
+    // env composes multiple props and resolves duplicate queries left-to-right.
+    const env layered{prop{q_a{}, 1}, prop{q_b{}, 2}, prop{q_a{}, 99}, multi_env{}};
+    STATIC_REQUIRE(noexcept(layered.query(q_a{})));
+    REQUIRE(layered.query(q_a{}) == 1);
+    REQUIRE(layered.query(q_b{}) == 2);
+    REQUIRE(layered.query(q_multi{}, 20, 22) == 42);
+    STATIC_REQUIRE_FALSE(
+        can_query(std::type_identity<decltype(layered)>{}, std::type_identity<q_a_derived>{}));
+
+    // env unwraps std::ref for immovable sub-environments and allows earlier prop overrides.
+    noncopyable_sub_env base{77};
+    const env ref_only{std::ref(base)};
+    REQUIRE(ref_only.query(q_a{}) == 77);
+    const env overridden{prop{q_a{}, 33}, std::ref(base)};
+    REQUIRE(overridden.query(q_a{}) == 33);
+
+    // Scheduler/allocator CPOs return by value from temporary prop without dangling references.
+    STATIC_REQUIRE(std::same_as<decltype(get_scheduler(prop{get_scheduler, inline_scheduler{}})),
+                                inline_scheduler>);
+    STATIC_REQUIRE(
+        std::same_as<decltype(get_start_scheduler(prop{get_start_scheduler, inline_scheduler{}})),
+                     inline_scheduler>);
+    STATIC_REQUIRE(std::same_as<decltype(get_completion_scheduler<set_value_t>(prop{
+                                    get_completion_scheduler<set_value_t>, inline_scheduler{}})),
+                                inline_scheduler>);
+    STATIC_REQUIRE(std::same_as<decltype(get_allocator(prop{get_allocator, std::allocator<int>{}})),
+                                std::allocator<int>>);
+}
+
+TEST_CASE("sender adaptor closures compose with operator| per C++26",
+          "[adaptor][closure][property]") {
+    const auto add_one = then(increment_callable{});
+    const auto double_it = then([](int v) noexcept { return v * 2; });
+    const auto sub_three = then([](int v) noexcept { return v - 3; });
+
+    const auto composed = add_one | double_it;
+    STATIC_REQUIRE(
+        std::derived_from<std::remove_cvref_t<decltype(composed)>,
+                          sender_adaptor_closure<std::remove_cvref_t<decltype(composed)>>>);
+
+    // Direct call and repeated pipe usage on copyable composed closure.
+    esp_execution_test::expect_value(composed(just(20)), 42);
+    esp_execution_test::expect_value(just(10) | composed, 22);
+
+    // Three-way closure composition.
+    const auto three_way = add_one | double_it | sub_three;
+    esp_execution_test::expect_value(just(20) | three_way, 39);
+
+    // Move-only closure composition transfers ownership on rvalue pipe.
+    auto move_pipeline = then(move_only_callable{std::make_unique<int>(2)}) | double_it;
+    STATIC_REQUIRE_FALSE(std::copy_constructible<decltype(move_pipeline)>);
+    STATIC_REQUIRE(can_pipe<one_sender, decltype(move_pipeline)>);
+    STATIC_REQUIRE_FALSE(can_pipe<one_sender, decltype(move_pipeline)&>);
+    esp_execution_test::expect_value(just(19) | std::move(move_pipeline), 42);
+
+    // Non-closure cannot be piped with a closure.
+    STATIC_REQUIRE_FALSE(can_pipe<copyable_then_closure, unmarked_adaptor>);
+    STATIC_REQUIRE_FALSE(can_pipe<unmarked_adaptor, copyable_then_closure>);
+
+    esp_execution_test::check_property("composed closure equals sequential piping", [](auto& p) {
+        const int x = p.template arbitrary<int>();
+        const int a = p.template arbitrary<int>();
+        const int b = p.template arbitrary<int>();
+        auto c1 = then([a](int v) noexcept { return v + a; });
+        auto c2 = then([b](int v) noexcept { return v ^ b; });
+        auto composed_c = c1 | c2;
+
+        auto lhs = esp_execution_test::connect_capture<int>(just(x) | composed_c);
+        auto rhs = esp_execution_test::connect_capture<int>(just(x) | c1 | c2);
+        lhs.start();
+        rhs.start();
+        p.assert_that(lhs.value() == rhs.value());
     });
-
-    auto first = connect(sender, probe_receiver{&first_result});
-    auto second = connect(sender, probe_receiver{&second_result});
-
-    start(first);
-    start(second);
-
-    REQUIRE(callable_calls == 2);
-    REQUIRE(first_result.completions() == 1);
-    REQUIRE(first_result.first == 41);
-    REQUIRE(second_result.completions() == 1);
-    REQUIRE(second_result.first == 41);
-}
-
-TEST_CASE("errors bypass then without requiring a value callable", "[then][error]") {
-    probe result;
-    auto sender = then(just_error(17), noninvocable_callable{});
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.errors == 1);
-    REQUIRE(result.error == 17);
-}
-
-TEST_CASE("stopped bypasses then without requiring a value callable", "[then][stopped]") {
-    probe result;
-    auto sender = then(just_stopped(), noninvocable_callable{});
-    auto operation = connect(std::move(sender), probe_receiver{&result});
-
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.stopped == 1);
-}
-
-TEST_CASE("then forwards sender and receiver environments", "[then][environment]") {
-    auto sender = then(environment_observing_sender{7}, increment_callable{});
-    const auto sender_environment = get_env(sender);
-    REQUIRE(sender_environment.value == 7);
-
-    probe result;
-    auto operation = connect(std::move(sender), custom_env_receiver{&result, 41});
-    start(operation);
-
-    REQUIRE(result.completions() == 1);
-    REQUIRE(result.first == 42);
-}
-
-TEST_CASE("then completes synchronously on the thread calling start", "[then][lifecycle]") {
-    execution_context_id starting_context;
-    execution_context_id callable_context;
-    execution_context_id completion_context;
-
-    std::thread worker([&] {
-        starting_context = current_execution_context();
-        auto sender = just(3) | then([&callable_context](int value) noexcept {
-                          callable_context = current_execution_context();
-                          return value;
-                      });
-        auto operation = connect(std::move(sender), thread_recording_receiver{&completion_context});
-        start(operation);
-    });
-    worker.join();
-
-    REQUIRE(callable_context == starting_context);
-    REQUIRE(completion_context == starting_context);
 }

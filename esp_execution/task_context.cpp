@@ -30,6 +30,20 @@ task_context::task_context(config configuration) {
         xQueueAddToSet(errors.get(), ready.get()) != pdPASS) {
         std::abort(); // Both queues were created empty and are owned by this context.
     }
+    struct queue_set_membership_guard {
+        QueueHandle_t work;
+        QueueHandle_t errors;
+        QueueSetHandle_t set;
+        bool active = true;
+
+        ~queue_set_membership_guard() {
+            if (active) {
+                xQueueRemoveFromSet(work, set);
+                xQueueRemoveFromSet(errors, set);
+            }
+        }
+    } membership{work.get(), errors.get(), ready.get()};
+
     queue_ = work.get();
     error_queue_ = errors.get();
     queue_set_ = ready.get();
@@ -41,6 +55,7 @@ task_context::task_context(config configuration) {
     if (created != pdPASS) {
         throw std::bad_alloc{};
     }
+    membership.active = false;
     work.release();
     errors.release();
     ready.release();

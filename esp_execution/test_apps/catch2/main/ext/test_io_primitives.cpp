@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_execution/ext/io/primitives.hpp"
-#include "esp_execution/just.hpp"
-#include <catch2/catch_test_macros.hpp>
-#include <optional>
-#include <system_error>
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <optional>
+#include <system_error>
 #include <utility>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include "esp_execution/ext/io/primitives.hpp"
+#include "esp_execution/just.hpp"
+#include "esp_execution_test/archetypes.hpp"
+#include "esp_execution_test/expect.hpp"
 
 namespace {
 namespace ex = esp::execution;
+using namespace esp_execution_test;
 struct result {
     unsigned values = 0, errors = 0, stopped = 0;
     std::size_t count = 0;
@@ -73,7 +79,6 @@ struct endpoint {
         bool write;
         std::span<std::byte> destination;
         std::span<const std::byte> command;
-        template <class Env>
         using completion_signatures =
             ex::completion_signatures<ex::set_value_t(std::optional<std::error_code>, std::size_t),
                                       ex::set_stopped_t()>;
@@ -101,28 +106,32 @@ struct endpoint {
                     owner->complete_pending = [](void* pending) noexcept {
                         static_cast<operation*>(pending)->complete();
                     };
-                } else
+                } else {
                     complete();
+                }
             }
         };
         auto connect(ex::receiver auto receiver) const {
             ++owner->connections;
-            if (owner->connect_throws)
+            if (owner->connect_throws) {
                 throw 43;
+            }
             return operation<decltype(receiver)>{owner, write, destination, command,
                                                  std::move(receiver)};
         }
     };
     auto async_read_some(std::span<std::byte> buffer) {
         ++factories;
-        if (factory_throws)
+        if (factory_throws) {
             throw 42;
+        }
         return source{this, false, buffer, {}};
     }
     auto async_write_some(std::span<const std::byte> buffer) {
         ++factories;
-        if (factory_throws)
+        if (factory_throws) {
             throw 42;
+        }
         return source{this, true, {}, buffer};
     }
 };
@@ -234,192 +243,109 @@ TEST_CASE("I/O primitives retain pending operation state", "[io][primitives]") {
     CHECK((output.values == 1 && output.count == 2 && ep.reads == 1));
 }
 SCENARIO("I/O conditions preserve acknowledged bytes", "[io][primitives]") {
+    const bool deferred = GENERATE(false, true);
+    const std::size_t count = GENERATE(std::size_t{0}, std::size_t{2}, std::size_t{3});
+    CAPTURE(deferred, count);
+
     endpoint ep;
     ep.io_error = true;
+    ep.deferred = deferred;
+    ep.error_count = count;
     std::array buffer{std::byte{0xff}, std::byte{0xff}, std::byte{0xff}};
     const std::array command{std::byte{1}, std::byte{2}, std::byte{3}};
     const auto condition = std::make_error_code(std::errc::io_error);
     result output;
 
-    GIVEN("an immediately completing read that reports an I/O condition") {
+    GIVEN("a read reporting an I/O condition") {
         auto operation = ex::connect(ex::ext::io::async_read_some(ep, buffer), receiver{&output});
-
-        WHEN("the endpoint acknowledges no bytes") {
-            ep.error_count = 0;
-            ex::start(operation);
-
-            THEN("the condition and zero count are delivered with the destination unchanged") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 0);
-                CHECK((buffer == std::array{std::byte{0xff}, std::byte{0xff}, std::byte{0xff}}));
-            }
+        ex::start(operation);
+        if (deferred) {
+            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
+            REQUIRE(ep.pending != nullptr);
+            ep.complete_pending(std::exchange(ep.pending, nullptr));
         }
 
-        WHEN("the endpoint acknowledges only the first two bytes") {
-            ep.error_count = 2;
-            ex::start(operation);
-
-            THEN("the condition and count preserve the transferred prefix") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 2);
-                CHECK((buffer == std::array{std::byte{7}, std::byte{7}, std::byte{0xff}}));
-            }
-        }
-
-        WHEN("the endpoint acknowledges all three bytes") {
-            ep.error_count = 3;
-            ex::start(operation);
-
-            THEN("the condition and count preserve the complete transfer") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 3);
-                CHECK((buffer == std::array{std::byte{7}, std::byte{7}, std::byte{7}}));
+        THEN("the condition and acknowledged prefix match the reported count") {
+            CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
+            CHECK(output.error == condition);
+            CHECK(output.count == count);
+            for (std::size_t i = 0; i < buffer.size(); ++i) {
+                CHECK(buffer[i] == (i < count ? std::byte{7} : std::byte{0xff}));
             }
         }
     }
 
-    GIVEN("a deferred read that reports an I/O condition") {
-        ep.deferred = true;
-        auto operation = ex::connect(ex::ext::io::async_read_some(ep, buffer), receiver{&output});
-
-        WHEN("the endpoint acknowledges no bytes") {
-            ep.error_count = 0;
-            ex::start(operation);
-            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
-            REQUIRE(ep.pending != nullptr);
-            ep.complete_pending(std::exchange(ep.pending, nullptr));
-
-            THEN("the condition and zero count are delivered with the destination unchanged") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 0);
-                CHECK((buffer == std::array{std::byte{0xff}, std::byte{0xff}, std::byte{0xff}}));
-            }
-        }
-
-        WHEN("the endpoint acknowledges only the first two bytes") {
-            ep.error_count = 2;
-            ex::start(operation);
-            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
-            REQUIRE(ep.pending != nullptr);
-            ep.complete_pending(std::exchange(ep.pending, nullptr));
-
-            THEN("the condition and count preserve the transferred prefix") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 2);
-                CHECK((buffer == std::array{std::byte{7}, std::byte{7}, std::byte{0xff}}));
-            }
-        }
-
-        WHEN("the endpoint acknowledges all three bytes") {
-            ep.error_count = 3;
-            ex::start(operation);
-            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
-            REQUIRE(ep.pending != nullptr);
-            ep.complete_pending(std::exchange(ep.pending, nullptr));
-
-            THEN("the condition and count preserve the complete transfer") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 3);
-                CHECK((buffer == std::array{std::byte{7}, std::byte{7}, std::byte{7}}));
-            }
-        }
-    }
-
-    GIVEN("an immediately completing write that reports an I/O condition") {
+    GIVEN("a write reporting an I/O condition") {
         auto operation = ex::connect(ex::ext::io::async_write_some(ep, command), receiver{&output});
-
-        WHEN("the endpoint acknowledges no bytes") {
-            ep.error_count = 0;
-            ex::start(operation);
-
-            THEN("the condition and zero count are delivered with the written data unchanged") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 0);
-                CHECK((ep.output == std::array<std::byte, 8>{}));
-            }
+        ex::start(operation);
+        if (deferred) {
+            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
+            REQUIRE(ep.pending != nullptr);
+            ep.complete_pending(std::exchange(ep.pending, nullptr));
         }
 
-        WHEN("the endpoint acknowledges only the first two bytes") {
-            ep.error_count = 2;
-            ex::start(operation);
-
-            THEN("the condition and count preserve the transferred prefix") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 2);
-                CHECK((ep.output == std::array<std::byte, 8>{std::byte{1}, std::byte{2}}));
-            }
-        }
-
-        WHEN("the endpoint acknowledges all three bytes") {
-            ep.error_count = 3;
-            ex::start(operation);
-
-            THEN("the condition and count preserve the complete transfer") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 3);
-                CHECK((ep.output ==
-                       std::array<std::byte, 8>{std::byte{1}, std::byte{2}, std::byte{3}}));
+        THEN("the condition and written prefix match the reported count") {
+            CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
+            CHECK(output.error == condition);
+            CHECK(output.count == count);
+            for (std::size_t i = 0; i < command.size(); ++i) {
+                CHECK(ep.output[i] == (i < count ? command[i] : std::byte{}));
             }
         }
     }
+}
 
-    GIVEN("a deferred write that reports an I/O condition") {
-        ep.deferred = true;
-        auto operation = ex::connect(ex::ext::io::async_write_some(ep, command), receiver{&output});
-
-        WHEN("the endpoint acknowledges no bytes") {
-            ep.error_count = 0;
-            ex::start(operation);
-            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
-            REQUIRE(ep.pending != nullptr);
-            ep.complete_pending(std::exchange(ep.pending, nullptr));
-
-            THEN("the condition and zero count are delivered with the written data unchanged") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 0);
-                CHECK((ep.output == std::array<std::byte, 8>{}));
-            }
+SCENARIO("Nonthrowing I/O primitives omit std::exception_ptr and stay noexcept",
+         "[io][nonthrowing]") {
+    enum class native_error { failed, timeout };
+    struct nonthrowing_device {
+        std::optional<native_error> condition;
+        auto async_read_some(std::span<std::byte> buffer) noexcept {
+            return ex::just(condition, buffer.size());
         }
-
-        WHEN("the endpoint acknowledges only the first two bytes") {
-            ep.error_count = 2;
-            ex::start(operation);
-            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
-            REQUIRE(ep.pending != nullptr);
-            ep.complete_pending(std::exchange(ep.pending, nullptr));
-
-            THEN("the condition and count preserve the transferred prefix") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 2);
-                CHECK((ep.output == std::array<std::byte, 8>{std::byte{1}, std::byte{2}}));
-            }
+        auto async_write_some(std::span<const std::byte> buffer) noexcept {
+            return ex::just(condition, buffer.size());
         }
+    };
+    using value_receiver =
+        strict_value_receiver<ex::empty_env, std::optional<native_error>, std::size_t>;
+    using expected_sigs =
+        ex::completion_signatures<ex::set_value_t(std::optional<native_error>, std::size_t)>;
 
-        WHEN("the endpoint acknowledges all three bytes") {
-            ep.error_count = 3;
-            ex::start(operation);
-            CHECK((output.values == 0 && output.errors == 0 && output.stopped == 0));
-            REQUIRE(ep.pending != nullptr);
-            ep.complete_pending(std::exchange(ep.pending, nullptr));
+    nonthrowing_device object{};
+    std::array<std::byte, 4> buffer{};
+    auto run_nonthrowing = [](ex::sender auto sender,
+                              std::optional<native_error> expected_condition) {
+        STATIC_REQUIRE(
+            std::same_as<ex::completion_signatures_of_t<decltype(sender)>, expected_sigs>);
+        STATIC_REQUIRE(noexcept(ex::connect(std::move(sender), value_receiver{})));
+        std::tuple<std::optional<native_error>, std::size_t> out{};
+        int completions = 0;
+        auto op = ex::connect(std::move(sender), value_receiver{{}, &out, &completions});
+        ex::start(op);
+        CHECK(completions == 1);
+        CHECK(std::get<0>(out) == expected_condition);
+        CHECK(std::get<1>(out) == 4);
+    };
 
-            THEN("the condition and count preserve the complete transfer") {
-                CHECK((output.values == 1 && output.errors == 0 && output.stopped == 0));
-                CHECK(output.error == condition);
-                CHECK(output.count == 3);
-                CHECK((ep.output ==
-                       std::array<std::byte, 8>{std::byte{1}, std::byte{2}, std::byte{3}}));
-            }
+    GIVEN("a nonthrowing successful endpoint") {
+        WHEN("a read primitive is started") {
+            run_nonthrowing(ex::ext::io::async_read_some(object, buffer), std::nullopt);
+        }
+        WHEN("a write primitive follows a buffer sender") {
+            run_nonthrowing(ex::just(std::span{buffer}) | ex::ext::io::async_write_some(object),
+                            std::nullopt);
+        }
+    }
+
+    GIVEN("a nonthrowing endpoint reporting a native condition") {
+        object.condition = native_error::failed;
+
+        WHEN("a read primitive is started") {
+            run_nonthrowing(ex::ext::io::async_read_some(object, buffer), native_error::failed);
+        }
+        WHEN("a write primitive is started") {
+            run_nonthrowing(ex::ext::io::async_write_some(object, buffer), native_error::failed);
         }
     }
 }

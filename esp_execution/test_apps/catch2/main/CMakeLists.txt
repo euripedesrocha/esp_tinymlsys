@@ -3,11 +3,10 @@ set(portable_sources
     "test_exception_handling.cpp"
     "test_value_types.cpp"
     "test_control_flow.cpp"
-    "test_let_value.cpp"
+    "test_let.cpp"
     "test_scheduler.cpp"
     "test_continues_on.cpp"
     "test_starts_on.cpp"
-    "test_nonthrowing.cpp"
 )
 set(extension_sources
     "ext/test_callback_sender.cpp"
@@ -18,7 +17,6 @@ set(extension_sources
     "ext/test_io_primitives.cpp"
     "ext/test_io_environment.cpp"
     "ext/test_io_operation_environment.cpp"
-    "ext/test_io_nonthrowing.cpp"
     "ext/test_io_operations.cpp"
     "ext/test_io_composition.cpp"
     "ext/test_io_transport.cpp"
@@ -58,11 +56,6 @@ idf_component_register(
         esp_freertos_cpp_test_support
         freertos
         ${peripheral_dependencies}
-)
-
-set_source_files_properties(
-    "test_nonthrowing.cpp" "ext/test_io_nonthrowing.cpp"
-    PROPERTIES COMPILE_OPTIONS "-fno-exceptions"
 )
 
 if(IDF_TARGET STREQUAL "linux")

@@ -39,6 +39,7 @@ concept receiver =
 
 template <class Operation>
 concept operation_state =
+    std::is_object_v<Operation> &&
     std::derived_from<typename std::remove_cvref_t<Operation>::operation_state_concept,
                       operation_state_tag> &&
     requires(Operation& operation) {
@@ -52,15 +53,27 @@ concept sender =
     std::constructible_from<std::remove_cvref_t<Sender>, Sender> &&
     detail::get_env_callable<Sender>;
 
-template <class Sender, class Env = empty_env>
-using completion_signatures_of_t =
-    typename std::remove_cvref_t<Sender>::template completion_signatures<Env>;
+namespace detail {
 
-template <class Sender, class Env = empty_env>
-concept sender_in = sender<Sender> && requires {
-    typename completion_signatures_of_t<Sender, Env>;
-    requires support::is_completion_signatures<completion_signatures_of_t<Sender, Env>>;
-};
+template <class Sender> consteval auto is_dependent_sender() noexcept -> bool {
+    try {
+        (void)execution::get_completion_signatures<Sender>();
+        return false;
+    } catch (const dependent_sender_error&) {
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+} // namespace detail
+
+template <class Sender, class... Env>
+concept sender_in = sender<Sender> && (sizeof...(Env) <= 1) && (std::destructible<Env> && ...) &&
+                    detail::has_valid_completion_signatures<Sender, Env...>;
+
+template <class Sender>
+concept dependent_sender = sender<Sender> && detail::is_dependent_sender<Sender>();
 
 namespace detail {
 
@@ -98,13 +111,6 @@ inline constexpr bool accepts_completion_v<Receiver, set_error_t(Error)> =
 template <class Receiver>
 inline constexpr bool accepts_completion_v<Receiver, set_stopped_t()> =
     member_set_stopped_invocable<Receiver>;
-
-template <class Receiver, class Signatures>
-concept receiver_for =
-    receiver<Receiver> &&
-    support::all_completion_signatures_satisfy_v<Signatures, []<class Signature> {
-        return accepts_completion_v<Receiver, Signature>;
-    }>;
 
 } // namespace detail
 
@@ -152,7 +158,7 @@ template <class Env, class CompletionTag>
 concept completion_scheduler_provider =
     completion_tag<CompletionTag> && requires(const std::remove_reference_t<Env>& env) {
         {
-            env.query(std::declval<get_completion_scheduler_t<CompletionTag>>())
+            auto(env.query(std::declval<get_completion_scheduler_t<CompletionTag>>()))
         } noexcept -> scheduler;
     };
 

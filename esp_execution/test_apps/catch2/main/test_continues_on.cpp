@@ -1,37 +1,28 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
-#include "esp_execution/continues_on.hpp"
-#include "esp_execution/just.hpp"
-#include "esp_execution_test/execution.hpp"
-
+#include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "esp_execution/continues_on.hpp"
+#include "esp_execution/just.hpp"
+#include "esp_execution_test/archetypes.hpp"
+#include "esp_execution_test/expect.hpp"
+#include "esp_execution_test/property.hpp"
+#include "esp_execution_test/schedulers.hpp"
+
 namespace {
+namespace execution = esp::execution;
 using namespace esp_execution_test;
 
-struct owning_receiver {
-    using receiver_concept = execution::receiver_tag;
-    int* result;
-    void set_value(std::unique_ptr<int> value) && noexcept { *result = *value; }
-    void set_error(int value) && noexcept { *result = -value; }
-    void set_stopped() && noexcept { *result = -1; }
+struct non_nothrow_move {
+    non_nothrow_move(const non_nothrow_move&) noexcept;
+    non_nothrow_move(non_nothrow_move&&) noexcept(false);
 };
 
-struct throwing_move {
-    throwing_move(const throwing_move&) noexcept;
-    throwing_move(throwing_move&&) noexcept(false);
-};
-
-struct throwing_copy {
-    throwing_copy(const throwing_copy&) noexcept(false);
-    throwing_copy(throwing_copy&&) noexcept;
-};
-
-template <class... Signatures> struct signature_sender {
-    using sender_concept = execution::sender_tag;
-    template <class Env>
-    using completion_signatures = execution::completion_signatures<Signatures...>;
+struct non_nothrow_copy {
+    non_nothrow_copy(const non_nothrow_copy&) noexcept(false);
+    non_nothrow_copy(non_nothrow_copy&&) noexcept;
 };
 
 struct alternate_env {};
@@ -40,39 +31,49 @@ struct unstorable_env {};
 
 struct environment_storage_source {
     using sender_concept = execution::sender_tag;
-    template <class Env>
-    using completion_signatures = std::conditional_t<
-        std::same_as<Env, unstorable_env>,
-        execution::completion_signatures<execution::set_value_t(const throwing_copy&)>,
-        execution::completion_signatures<execution::set_value_t(int)>>;
+    template <class Self, class... Env> static consteval auto get_completion_signatures() {
+        if constexpr ((matches_required_env<Env, unstorable_env> || ...)) {
+            return execution::completion_signatures<execution::set_value_t(
+                const non_nothrow_copy&)>{};
+        } else {
+            return execution::completion_signatures<execution::set_value_t(int)>{};
+        }
+    }
 };
 
 struct rvalue_scheduler {
     using scheduler_concept = execution::scheduler_tag;
 
-    struct schedule_sender : decltype(execution::just()) {
-        struct environment {
-            auto query(execution::get_completion_scheduler_t<execution::set_value_t>) const noexcept
-                -> rvalue_scheduler {
-                return {};
-            }
-        };
+    struct schedule_sender
+        : decltype(execution::just()){auto get_env() const noexcept {return execution::prop{
+              execution::get_completion_scheduler<execution::set_value_t>, rvalue_scheduler{}};
+}
+}; // namespace
 
-        auto get_env() const noexcept -> environment { return {}; }
-    };
+auto schedule() && noexcept { return schedule_sender{execution::just()}; }
+friend bool operator==(rvalue_scheduler, rvalue_scheduler) noexcept = default;
+}
+;
 
-    auto schedule() && noexcept { return schedule_sender{execution::just()}; }
-    friend bool operator==(rvalue_scheduler, rvalue_scheduler) noexcept = default;
-};
+struct payload_destroying_receiver {
+    using receiver_concept = execution::receiver_tag;
 
-struct payload_destroying_receiver : destroying_receiver {
-    using destroying_receiver::destroying_receiver;
+    detail::expect::destroy_hook* hook;
+    int* out;
 
     void set_value(std::unique_ptr<int>&& value) && noexcept {
-        auto* record = state;
-        std::move(static_cast<destroying_receiver&>(*this)).set_value();
+        auto* target = out;
+        hook->run();
         // The payload must remain alive after the parent and its variant die.
-        record->completion.value = *value;
+        *target = *value;
+    }
+    void set_error(auto&&) && noexcept {
+        FAIL_CHECK("Unexpected error");
+        hook->run();
+    }
+    void set_stopped() && noexcept {
+        FAIL_CHECK("Unexpected stopped");
+        hook->run();
     }
 };
 
@@ -80,7 +81,6 @@ enum class input_kind { value, const_reference };
 
 struct reference_source {
     using sender_concept = execution::sender_tag;
-    template <class Env>
     using completion_signatures =
         execution::completion_signatures<execution::set_value_t(int),
                                          execution::set_value_t(const int&)>;
@@ -124,17 +124,21 @@ struct environment_scheduler {
 
         auto get_env() const noexcept -> environment { return {}; }
 
-        template <class Env>
-            requires(!std::same_as<Env, unavailable_env>)
-        using completion_signatures =
-            std::conditional_t<std::same_as<Env, alternate_env>,
-                               execution::completion_signatures<execution::set_value_t(),
-                                                                execution::set_error_t(long)>,
-                               execution::completion_signatures<execution::set_value_t(),
-                                                                execution::set_error_t(int)>>;
+        template <class Self, class... Env> static consteval auto get_completion_signatures() {
+            if constexpr ((matches_required_env<Env, unavailable_env> || ...)) {
+                throw execution::invalid_completion_signatures_error{};
+            } else if constexpr ((matches_required_env<Env, alternate_env> || ...)) {
+                return execution::completion_signatures<execution::set_value_t(),
+                                                        execution::set_error_t(long)>{};
+            } else {
+                return execution::completion_signatures<execution::set_value_t(),
+                                                        execution::set_error_t(int)>{};
+            }
+        }
 
         auto connect(execution::receiver auto receiver) const {
-            if constexpr (std::same_as<execution::env_of_t<decltype(receiver)>, alternate_env>) {
+            if constexpr (matches_required_env<execution::env_of_t<decltype(receiver)>,
+                                               alternate_env>) {
                 return execution::connect(execution::just_error(73L), std::move(receiver));
             } else {
                 return execution::connect(execution::just_error(-1), std::move(receiver));
@@ -148,13 +152,16 @@ struct environment_scheduler {
 
 struct environment_source {
     using sender_concept = execution::sender_tag;
-    template <class Env>
-    using completion_signatures =
-        std::conditional_t<std::same_as<Env, alternate_env>,
-                           execution::completion_signatures<execution::set_value_t(int, int)>,
-                           execution::completion_signatures<execution::set_value_t(int)>>;
+    template <class Self, class... Env> static consteval auto get_completion_signatures() {
+        if constexpr ((matches_required_env<Env, alternate_env> || ...)) {
+            return execution::completion_signatures<execution::set_value_t(int, int)>{};
+        } else {
+            return execution::completion_signatures<execution::set_value_t(int)>{};
+        }
+    }
     auto connect(execution::receiver auto receiver) const {
-        if constexpr (std::same_as<execution::env_of_t<decltype(receiver)>, alternate_env>) {
+        if constexpr (matches_required_env<execution::env_of_t<decltype(receiver)>,
+                                           alternate_env>) {
             return execution::connect(execution::just(20, 22), std::move(receiver));
         } else {
             return execution::connect(execution::just(42), std::move(receiver));
@@ -173,51 +180,46 @@ struct pair_receiver {
 
 template <class Sender>
 concept transferable = requires(Sender source, manual_scheduler scheduler) {
-    execution::continues_on(std::move(source), scheduler);
+    requires execution::sender_in<decltype(execution::continues_on(std::move(source), scheduler))>;
 };
 
 template <class Source, class Scheduler>
 concept can_form_transfer_sender =
     requires { typename execution::detail::continues_on::sender<Source, Scheduler>; };
-
-template <class Sender, class Receiver>
-concept can_connect = requires(Sender&& source, Receiver&& receiver) {
-    execution::connect(std::forward<Sender>(source), std::forward<Receiver>(receiver));
-};
 } // namespace
 
-TEST_CASE("continues_on establishes transfer requirements as a sender class invariant",
-          "[continues_on][constraints]") {
-    struct value_only_receiver {
-        using receiver_concept = execution::receiver_tag;
-        void set_value(int) && noexcept {}
-    };
+TEST_CASE(
+    "continues_on validates sender/scheduler at assembly and storage in get_completion_signatures",
+    "[continues_on][constraints]") {
     using source = decltype(execution::just(42));
     using work = decltype(execution::continues_on(std::declval<source>(), manual_scheduler{}));
+    using full_receiver = capture_receiver<int, int, execution::empty_env>;
     STATIC_REQUIRE(can_form_transfer_sender<source, manual_scheduler>);
     STATIC_REQUIRE_FALSE(can_form_transfer_sender<int, manual_scheduler>);
     STATIC_REQUIRE_FALSE(can_form_transfer_sender<source, int>);
+    STATIC_REQUIRE_FALSE(transferable<decltype(execution::just(std::declval<non_nothrow_move>()))>);
+    STATIC_REQUIRE(transferable<signature_sender<execution::set_value_t(non_nothrow_copy)>>);
     STATIC_REQUIRE_FALSE(
-        can_form_transfer_sender<decltype(execution::just(std::declval<throwing_move>())),
-                                 manual_scheduler>);
-    STATIC_REQUIRE(can_form_transfer_sender<signature_sender<execution::set_value_t(throwing_copy)>,
-                                            manual_scheduler>);
+        transferable<signature_sender<execution::set_value_t(const non_nothrow_copy&)>>);
     STATIC_REQUIRE_FALSE(
-        can_form_transfer_sender<signature_sender<execution::set_value_t(const throwing_copy&)>,
-                                 manual_scheduler>);
+        transferable<signature_sender<execution::set_value_t(int, const non_nothrow_copy&)>>);
     STATIC_REQUIRE_FALSE(
-        can_form_transfer_sender<
-            signature_sender<execution::set_value_t(int, const throwing_copy&)>, manual_scheduler>);
+        transferable<signature_sender<execution::set_error_t(const non_nothrow_copy&)>>);
     STATIC_REQUIRE_FALSE(
-        can_form_transfer_sender<signature_sender<execution::set_error_t(const throwing_copy&)>,
-                                 manual_scheduler>);
+        transferable<signature_sender<execution::set_value_t(const non_nothrow_move&)>>);
+    STATIC_REQUIRE(can_connect<work, full_receiver&>);
+    STATIC_REQUIRE(can_connect<const work&, full_receiver&>);
+    STATIC_REQUIRE_FALSE(can_connect<work, strict_value_receiver<execution::empty_env, int>>);
     STATIC_REQUIRE_FALSE(
-        can_form_transfer_sender<signature_sender<execution::set_value_t(const throwing_move&)>,
-                                 manual_scheduler>);
-    STATIC_REQUIRE(can_connect<work, result_receiver&>);
-    STATIC_REQUIRE(can_connect<const work&, result_receiver&>);
-    STATIC_REQUIRE_FALSE(can_connect<work, value_only_receiver>);
-    STATIC_REQUIRE_FALSE(can_connect<const work&, value_only_receiver>);
+        can_connect<const work&, strict_value_receiver<execution::empty_env, int>>);
+
+    // Dependent senders assemble cleanly and propagate dependency until an environment is supplied.
+    using gated_source = environment_only_sender<environment_source, alternate_env>;
+    using gated_transfer =
+        decltype(execution::continues_on(std::declval<gated_source>(), manual_scheduler{}));
+    STATIC_REQUIRE_FALSE(execution::sender_in<gated_transfer>);
+    STATIC_REQUIRE(execution::dependent_sender<gated_transfer>);
+    STATIC_REQUIRE(execution::sender_in<gated_transfer, alternate_env>);
 }
 
 TEST_CASE("continues_on defers each source completion until scheduling succeeds",
@@ -226,86 +228,93 @@ TEST_CASE("continues_on defers each source completion until scheduling succeeds"
         GENERATE(completion_kind::value, completion_kind::error, completion_kind::stopped);
     deferred_completion input;
     deferred_completion destination;
-    result completion;
-    auto work = deferred_sender{.pending = &input} |
-                execution::continues_on(manual_scheduler{&destination});
-    auto operation = execution::connect(work, result_receiver{.state = &completion});
+    auto op = connect_capture<void, int>(deferred_sender{.pending = &input} |
+                                         execution::continues_on(manual_scheduler{&destination}));
     REQUIRE(input.starts == 0);
     REQUIRE(destination.starts == 0);
-    execution::start(operation);
+    op.start();
     REQUIRE(input.starts == 1);
     REQUIRE(destination.starts == 0);
     input.deliver(kind);
     REQUIRE(destination.starts == 1);
-    REQUIRE(completion.values + completion.errors + completion.stopped == 0);
+    REQUIRE_FALSE(op.done());
     destination.deliver(completion_kind::value);
-    REQUIRE(completion.values == (kind == completion_kind::value ? 1 : 0));
-    REQUIRE(completion.errors == (kind == completion_kind::error ? 1 : 0));
-    REQUIRE(completion.stopped == (kind == completion_kind::stopped ? 1 : 0));
-    if (kind == completion_kind::error)
-        REQUIRE(completion.error == 42);
+    REQUIRE(op.valued() == (kind == completion_kind::value));
+    REQUIRE(op.errored() == (kind == completion_kind::error));
+    REQUIRE(op.stopped() == (kind == completion_kind::stopped));
+    if (kind == completion_kind::error) {
+        REQUIRE(op.error() == 42);
+    }
 }
 
-TEST_CASE("continues_on identifies only its successful destination resource",
+TEST_CASE("continues_on identifies destination scheduler and preserves upstream forwarding attrs",
           "[continues_on][scheduler][attributes]") {
-    deferred_completion destination;
-    const manual_scheduler scheduler{&destination};
-    const auto work = execution::continues_on(execution::just(42), scheduler);
-    const auto attributes = execution::get_env(work);
+    struct custom_fwd_query : execution::forwarding_query_t {};
+    struct custom_local_query {};
+    struct custom_attrs {
+        int tag = 77;
+        constexpr auto query(custom_fwd_query) const noexcept -> int { return tag; }
+        constexpr auto query(custom_local_query) const noexcept -> int { return 1; }
+    };
+    struct tagged_sender
+        : decltype(execution::just(42)){auto get_env() const noexcept -> custom_attrs{return {77};
+}
+}
+;
 
-    REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(attributes) == scheduler);
-    STATIC_REQUIRE_FALSE(
-        std::invocable<decltype(execution::get_completion_scheduler<execution::set_error_t>),
-                       const decltype(attributes)&>);
-    STATIC_REQUIRE_FALSE(
-        std::invocable<decltype(execution::get_completion_scheduler<execution::set_stopped_t>),
-                       const decltype(attributes)&>);
+deferred_completion destination;
+const manual_scheduler scheduler{&destination};
+const auto work = execution::continues_on(tagged_sender{execution::just(42)}, scheduler);
+const auto attributes = execution::get_env(work);
+
+REQUIRE(execution::get_completion_scheduler<execution::set_value_t>(attributes) == scheduler);
+REQUIRE(attributes.query(custom_fwd_query{}) == 77);
+STATIC_REQUIRE_FALSE(has_query<decltype(attributes), custom_local_query>);
+STATIC_REQUIRE_FALSE(
+    std::invocable<decltype(execution::get_completion_scheduler<execution::set_error_t>),
+                   const decltype(attributes)&>);
+STATIC_REQUIRE_FALSE(
+    std::invocable<decltype(execution::get_completion_scheduler<execution::set_stopped_t>),
+                   const decltype(attributes)&>);
 }
 
 TEST_CASE("continues_on schedules its owned scheduler with the declared value category",
           "[continues_on][scheduler]") {
-    result completion;
     auto work = execution::continues_on(execution::just(42), rvalue_scheduler{});
-    SECTION("rvalue connection") {
-        auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
-        execution::start(operation);
-    }
-    SECTION("const lvalue connection") {
-        auto operation =
-            execution::connect(std::as_const(work), result_receiver{.state = &completion});
-        execution::start(operation);
-    }
-    REQUIRE(completion.values == 1);
-    REQUIRE(completion.value == 42);
+    SECTION("rvalue connection") { expect_value(std::move(work), 42); }
+    SECTION("const lvalue connection") { expect_value(std::as_const(work), 42); }
 }
 
 TEST_CASE("continues_on delivers scheduler rejection instead of the source result",
           "[continues_on][error]") {
     const auto rejection = GENERATE(completion_kind::error, completion_kind::stopped);
     deferred_completion destination;
-    result completion;
-    auto work = execution::continues_on(execution::just(7), manual_scheduler{&destination});
-    auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
-    execution::start(operation);
+    auto op = connect_capture<int, int>(
+        execution::continues_on(execution::just(7), manual_scheduler{&destination}));
+    op.start();
     destination.deliver(rejection);
-    REQUIRE(completion.values == 0);
-    REQUIRE(completion.errors == (rejection == completion_kind::error ? 1 : 0));
-    REQUIRE(completion.stopped == (rejection == completion_kind::stopped ? 1 : 0));
+    REQUIRE_FALSE(op.valued());
+    REQUIRE(op.errored() == (rejection == completion_kind::error));
+    REQUIRE(op.stopped() == (rejection == completion_kind::stopped));
     if (rejection == completion_kind::error) {
-        REQUIRE(completion.error == 42);
+        REQUIRE(op.error() == 42);
     }
 }
 
 TEST_CASE("continues_on owns move-only payloads across the handoff", "[continues_on][ownership]") {
     deferred_completion destination;
-    int completion = 0;
-    auto work = execution::just(std::make_unique<int>(42)) |
-                execution::continues_on(manual_scheduler{&destination});
-    auto operation = execution::connect(std::move(work), owning_receiver{&completion});
-    execution::start(operation);
-    REQUIRE(completion == 0);
-    destination.deliver(completion_kind::value);
-    REQUIRE(completion == 42);
+    object_counts counts{};
+    {
+        auto op = connect_capture<counted_object, int>(
+            execution::just(counted_object{&counts, 42}) |
+            execution::continues_on(manual_scheduler{&destination}));
+        op.start();
+        REQUIRE_FALSE(op.done());
+        destination.deliver(completion_kind::value);
+        REQUIRE(op.valued());
+        REQUIRE(op.value() == 42);
+    }
+    REQUIRE(counts.balanced());
 }
 
 TEST_CASE("continues_on detaches borrowed payloads before receiver-triggered destruction",
@@ -314,20 +323,26 @@ TEST_CASE("continues_on detaches borrowed payloads before receiver-triggered des
         deferred_completion destination;
         auto work = execution::just(std::make_unique<int>(42)) |
                     execution::continues_on(manual_scheduler{&destination});
-        const auto completion =
-            run_and_destroy<payload_destroying_receiver>(std::move(work), [&](auto& operation) {
-                execution::start(operation);
-                destination.deliver(completion_kind::value);
-            });
-        REQUIRE(completion.values == 1);
-        REQUIRE(completion.value == 42);
+        int observed = 0;
+        detail::expect::destroy_hook hook{};
+        using op_type = decltype(execution::connect(std::move(work),
+                                                    payload_destroying_receiver{&hook, &observed}));
+        auto* op = new op_type(
+            execution::connect(std::move(work), payload_destroying_receiver{&hook, &observed}));
+        hook.operation = op;
+        hook.destroy = [](void* erased) noexcept { delete static_cast<op_type*>(erased); };
+        execution::start(*op);
+        destination.deliver(completion_kind::value);
+        REQUIRE(hook.operation == nullptr);
+        REQUIRE(observed == 42);
     }
     SECTION("immediate scheduler") {
-        const auto completion = complete_and_destroy<payload_destroying_receiver>(
-            execution::just(std::make_unique<int>(42)) |
-            execution::continues_on(rvalue_scheduler{}));
-        REQUIRE(completion.values == 1);
-        REQUIRE(completion.value == 42);
+        int observed = 0;
+        detail::expect::destroy_hook hook{};
+        detail::expect::run_and_destroy_inline(execution::just(std::make_unique<int>(42)) |
+                                                   execution::continues_on(rvalue_scheduler{}),
+                                               payload_destroying_receiver{&hook, &observed}, hook);
+        REQUIRE(observed == 42);
     }
 }
 
@@ -336,21 +351,20 @@ TEST_CASE("continues_on shares same-decay storage and copies referenced input be
     const auto kind = GENERATE(input_kind::value, input_kind::const_reference);
     int original = 42;
     deferred_completion destination;
-    result completion;
     auto work = reference_source{.value = &original, .kind = kind} |
                 execution::continues_on(manual_scheduler{&destination});
     STATIC_REQUIRE(std::same_as<execution::completion_signatures_of_t<decltype(work)>,
                                 execution::completion_signatures<execution::set_value_t(int),
                                                                  execution::set_error_t(int),
                                                                  execution::set_stopped_t()>>);
-    auto operation = execution::connect(std::move(work), result_receiver{.state = &completion});
-    execution::start(operation);
+    auto op = connect_capture<int, int>(std::move(work));
+    op.start();
     REQUIRE(destination.starts == 1);
-    REQUIRE(completion.values == 0);
+    REQUIRE_FALSE(op.done());
     original = 99;
     destination.deliver(completion_kind::value);
-    REQUIRE(completion.values == 1);
-    REQUIRE(completion.value == 42);
+    REQUIRE(op.valued());
+    REQUIRE(op.value() == 42);
 }
 
 TEST_CASE("continues_on exposes stored source and scheduler terminal signatures",
@@ -360,8 +374,8 @@ TEST_CASE("continues_on exposes stored source and scheduler terminal signatures"
                                 execution::completion_signatures<execution::set_value_t(int),
                                                                  execution::set_error_t(int),
                                                                  execution::set_stopped_t()>>);
-    STATIC_REQUIRE_FALSE(
-        transferable<decltype(execution::just(throwing_move{std::declval<throwing_move>()}))>);
+    STATIC_REQUIRE_FALSE(transferable<decltype(execution::just(
+                             non_nothrow_move{std::declval<non_nothrow_move>()}))>);
 }
 
 TEST_CASE("continues_on uses the receiver environment for source signatures and connection",
@@ -401,4 +415,46 @@ TEST_CASE("continues_on forwards receiver environment to scheduling and its term
     auto operation = execution::connect(work, pair_receiver{.result = &completion});
     execution::start(operation);
     REQUIRE(completion == -73);
+}
+
+TEST_CASE("continues_on transfers values, errors, and stopped to target run_loop context",
+          "[continues_on][property]") {
+    check_property(
+        "continues_on preserves outcome and runs completion in target context", [](auto& p) {
+            const int payload = p.template arbitrary<int>();
+            const auto kind =
+                p.one_of(completion_kind::value, completion_kind::error, completion_kind::stopped);
+            const auto mode = p.one_of(dispatch_mode::queued, dispatch_mode::immediate);
+
+            int active_context = 0;
+            test_run_loop target{.id = 7};
+            auto sched = target.get_scheduler(active_context, mode);
+
+            if (kind == completion_kind::value) {
+                auto op = connect_capture<int>(value_sender<int>{payload} |
+                                                   execution::continues_on(sched),
+                                               {}, &active_context);
+                op.start();
+                target.drain(active_context);
+                p.assert_that(op.valued());
+                p.assert_that(op.value() == payload);
+                p.assert_that(op.completion_context() == 7);
+            } else if (kind == completion_kind::error) {
+                auto op = connect_capture<void, int>(error_sender<int>{payload} |
+                                                         execution::continues_on(sched),
+                                                     {}, &active_context);
+                op.start();
+                target.drain(active_context);
+                p.assert_that(op.errored());
+                p.assert_that(op.error() == payload);
+                p.assert_that(op.completion_context() == 7);
+            } else {
+                auto op = connect_capture<void>(stopped_sender{} | execution::continues_on(sched),
+                                                {}, &active_context);
+                op.start();
+                target.drain(active_context);
+                p.assert_that(op.stopped());
+                p.assert_that(op.completion_context() == 7);
+            }
+        });
 }

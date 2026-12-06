@@ -3,26 +3,25 @@
 
 #pragma once
 
+#include <concepts>
 #include <cstddef>
 #include <type_traits>
 
 #include "esp_execution/completion_signatures.hpp"
+#include "esp_execution/environment.hpp"
 #include "esp_execution/support/meta.hpp"
 
 namespace esp::execution::support {
-
-template <class Type>
-concept valid_completion_argument = std::is_object_v<Type> || std::is_reference_v<Type>;
 
 template <class Signature> inline constexpr bool is_completion_signature = false;
 
 template <class... Values>
 inline constexpr bool is_completion_signature<set_value_t(Values...)> =
-    (valid_completion_argument<Values> && ...);
+    ((std::is_object_v<Values> || std::is_reference_v<Values>) && ...);
 
 template <class Error>
 inline constexpr bool is_completion_signature<set_error_t(Error)> =
-    valid_completion_argument<Error>;
+    std::is_object_v<Error> || std::is_reference_v<Error>;
 
 template <> inline constexpr bool is_completion_signature<set_stopped_t()> = true;
 
@@ -31,6 +30,16 @@ template <class Type> inline constexpr bool is_completion_signatures = false;
 template <class... Signatures>
 inline constexpr bool is_completion_signatures<completion_signatures<Signatures...>> =
     (is_completion_signature<Signatures> && ...);
+
+template <class... Env> struct env_or_empty {
+    using type = empty_env;
+};
+
+template <class Env> struct env_or_empty<Env> {
+    using type = Env;
+};
+
+template <class... Env> using env_or_empty_t = typename env_or_empty<Env...>::type;
 
 // Type transformations return a type carrier, normally std::type_identity<T>.
 template <auto Transform, class... Arguments>
@@ -106,12 +115,12 @@ inline constexpr bool completion_signature_matches_tag_v = false;
 
 template <class ActualTag, class... Arguments, class ExpectedTag>
 inline constexpr bool completion_signature_matches_tag_v<ActualTag(Arguments...), ExpectedTag> =
-    std::is_same_v<ActualTag, ExpectedTag>;
+    std::same_as<ActualTag, ExpectedTag>;
 
 template <class Signatures, class Tag>
 using remove_completion_signatures_for_t =
     map_completion_signatures_t<Signatures, []<class ActualTag, class... Arguments> {
-        using result = std::conditional_t<std::is_same_v<ActualTag, Tag>, completion_signatures<>,
+        using result = std::conditional_t<std::same_as<ActualTag, Tag>, completion_signatures<>,
                                           completion_signatures<ActualTag(Arguments...)>>;
         return std::type_identity<result>{};
     }>;

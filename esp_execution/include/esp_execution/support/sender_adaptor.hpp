@@ -18,7 +18,8 @@ template <movable_value BoundCallable>
 class sender_adaptor_binding
     : public sender_adaptor_closure<sender_adaptor_binding<BoundCallable>> {
 public:
-    constexpr explicit sender_adaptor_binding(BoundCallable callable)
+    constexpr explicit sender_adaptor_binding(BoundCallable callable) noexcept(
+        std::is_nothrow_move_constructible_v<BoundCallable>)
         : callable_(std::move(callable)) {}
 
     constexpr decltype(auto) operator()(this auto&& self, sender auto&& sender) noexcept(

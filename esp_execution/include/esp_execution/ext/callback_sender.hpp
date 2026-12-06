@@ -145,7 +145,7 @@ private:
 
 public:
     using sender_concept = sender_tag;
-    template <class Env> using completion_signatures = typename state_type::completion_signatures;
+    using completion_signatures = typename state_type::completion_signatures;
 
     Request request;
 
@@ -153,8 +153,7 @@ public:
         std::is_nothrow_constructible_v<state_type, const Request&> &&
         std::is_nothrow_move_constructible_v<decltype(receiver)>)
         requires std::constructible_from<state_type, const Request&> &&
-                 execution::receiver_of<decltype(receiver),
-                                        completion_signatures<env_of_t<decltype(receiver)>>>
+                 execution::receiver_of<decltype(receiver), completion_signatures>
     {
         return operation<decltype(receiver)>{std::move(receiver), request};
     }
@@ -162,8 +161,7 @@ public:
     auto connect(execution::receiver auto receiver) && noexcept(
         std::is_nothrow_constructible_v<state_type, Request> &&
         std::is_nothrow_move_constructible_v<decltype(receiver)>)
-        requires execution::receiver_of<decltype(receiver),
-                                        completion_signatures<env_of_t<decltype(receiver)>>>
+        requires execution::receiver_of<decltype(receiver), completion_signatures>
     {
         return operation<decltype(receiver)>{std::move(receiver), std::move(request)};
     }

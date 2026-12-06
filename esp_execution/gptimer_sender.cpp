@@ -63,7 +63,7 @@ void gptimer_source::arm(const completion& endpoint, std::chrono::nanoseconds de
 bool gptimer_source::on_alarm(gptimer_handle_t /*timer*/,
                               const gptimer_alarm_event_data_t* /*event*/, void* context) noexcept {
     auto& self = *static_cast<gptimer_source*>(context);
-    self.worker_.post(context, deliver_alarm);
+    freertos::detail::post_to_task_context(self.worker_, context, deliver_alarm);
     return false; // The worker queue requests any required ISR yield.
 }
 

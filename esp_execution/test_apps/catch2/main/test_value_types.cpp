@@ -26,7 +26,7 @@ using execution::value_types_of_t;
 
 template <class Signatures> struct typed_sender {
     using sender_concept = execution::sender_tag;
-    template <class Env> using completion_signatures = Signatures;
+    using completion_signatures = Signatures;
 };
 
 template <class... Types> struct type_pack {};
@@ -48,9 +48,11 @@ using only_int = Type;
 struct alternate_env {};
 struct environment_sender {
     using sender_concept = execution::sender_tag;
-    template <class Env>
+    template <class Self, class Env>
         requires std::same_as<Env, alternate_env>
-    using completion_signatures = execution::completion_signatures<set_value_t(long)>;
+    static consteval auto get_completion_signatures() {
+        return execution::completion_signatures<set_value_t(long)>{};
+    }
 };
 
 struct throwing_copy {

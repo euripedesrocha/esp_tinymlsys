@@ -9,47 +9,32 @@
 #include "esp_execution/connect.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/scheduler.hpp"
+#include "esp_execution/support/completion_scheduler.hpp"
 #include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/connect.hpp"
+#include "esp_execution/support/environment.hpp"
+#include "esp_execution/support/operation_state.hpp"
 #include "esp_execution/support/operation_state_storage.hpp"
 
 namespace esp::execution {
 namespace detail {
-template <class Env> struct starts_on_attributes {
-    Env base;
+template <class Env, class Scheduler>
+using scheduled_env = env<prop<get_scheduler_t, Scheduler>, prop<get_start_scheduler_t, Scheduler>,
+                          support::fwd_env_of_t<Env>>;
 
-    template <completion_tag Tag>
-    void query(get_completion_scheduler_t<Tag>) const =
-        delete ("starts_on does not guarantee a completion scheduler");
-
-    decltype(auto) query(auto tag) const noexcept(noexcept(base.query(tag)))
-        requires queryable_with<Env, decltype(tag)>
-    {
-        return base.query(tag);
-    }
-};
-
-template <class Env, class Scheduler> struct scheduled_env {
-    Env base;
-    Scheduler scheduler;
-    auto query(get_scheduler_t) const noexcept { return scheduler; }
-    decltype(auto) query(auto tag) const noexcept(noexcept(base.query(tag)))
-        requires queryable_with<Env, decltype(tag)>
-    {
-        return base.query(tag);
-    }
-};
-
-template <class Source, class Scheduler> class starts_on_sender {
-    template <class Receiver> class operation {
-        Receiver receiver_;
+template <execution::sender Source, execution::scheduler Scheduler> class starts_on_sender {
+    template <class Receiver>
+    class operation : public support::immovable_operation<operation<Receiver>> {
+        [[no_unique_address]] Receiver receiver_;
         Scheduler scheduler_;
         Source source_;
         struct child_receiver {
             using receiver_concept = receiver_tag;
             operation* parent;
-            auto get_env() const noexcept {
-                return scheduled_env<env_of_t<Receiver>, Scheduler>{
-                    execution::get_env(parent->receiver_), parent->scheduler_};
+            auto get_env() const noexcept -> scheduled_env<env_of_t<Receiver>, Scheduler> {
+                return {{{{get_scheduler, parent->scheduler_}},
+                         {{get_start_scheduler, parent->scheduler_}},
+                         {support::fwd_env_of(parent->receiver_)}}};
             }
             void set_value(auto&&... values) && noexcept {
                 execution::set_value(std::move(parent->receiver_),
@@ -100,7 +85,6 @@ template <class Source, class Scheduler> class starts_on_sender {
         scheduled_type scheduled_;
 
     public:
-        using operation_state_concept = operation_state_tag;
         operation(Source source, Scheduler scheduler, Receiver receiver) noexcept(
             std::is_nothrow_move_constructible_v<Receiver> &&
             std::is_nothrow_copy_constructible_v<Scheduler> &&
@@ -110,35 +94,54 @@ template <class Source, class Scheduler> class starts_on_sender {
             : receiver_(std::move(receiver)), scheduler_(scheduler), source_(std::move(source)),
               scheduled_(execution::connect(execution::schedule(std::move(scheduler)),
                                             schedule_receiver{this})) {}
-        operation(const operation&) = delete ("the operation owns its receiver and child states");
-        operation(operation&&) = delete ("internal receivers retain this operation's address");
         void start() & noexcept { execution::start(scheduled_); }
     };
 
 public:
     using sender_concept = sender_tag;
-    template <class Env>
-    using completion_signatures = support::completion_signatures_cat_t<
-        execution::completion_signatures_of_t<Source, scheduled_env<Env, Scheduler>>,
-        support::remove_completion_signatures_for_t<
-            execution::completion_signatures_of_t<schedule_result_t<Scheduler>, Env>, set_value_t>,
-        execution::completion_signatures<set_error_t(std::exception_ptr)>>;
+
+    template <class Self, class... Env>
+        requires(sizeof...(Env) <= 1)
+    static consteval auto get_completion_signatures() {
+        using outer_env = support::env_or_empty_t<Env...>;
+        using inner_env = scheduled_env<outer_env, Scheduler>;
+        if constexpr (sizeof...(Env) == 0 && dependent_sender<schedule_result_t<Scheduler>>) {
+            throw dependent_sender_error{};
+        } else if constexpr (sender_in<Source, inner_env> &&
+                             sender_in<schedule_result_t<Scheduler>, outer_env>) {
+            using connect_errors = std::conditional_t<
+                support::nothrow_connectable_in<Source, inner_env>,
+                execution::completion_signatures<>,
+                execution::completion_signatures<set_error_t(std::exception_ptr)>>;
+            return support::completion_signatures_cat_t<
+                execution::completion_signatures_of_t<Source, inner_env>,
+                support::remove_completion_signatures_for_t<
+                    execution::completion_signatures_of_t<schedule_result_t<Scheduler>, outer_env>,
+                    set_value_t>,
+                connect_errors>{};
+        } else {
+            throw invalid_completion_signatures_error{};
+        }
+    }
+
     starts_on_sender(Scheduler scheduler,
                      Source source) noexcept(std::is_nothrow_copy_constructible_v<Scheduler> &&
                                              std::is_nothrow_move_constructible_v<Source>)
         : scheduler_(scheduler), source_(std::move(source)) {}
+
     auto get_env() const noexcept {
-        return starts_on_attributes<env_of_t<Source>>{execution::get_env(source_)};
+        return support::hide_completion_scheduler_attributes<set_value_t, set_error_t,
+                                                             set_stopped_t>(source_);
     }
-    auto connect(receiver_for_sender<starts_on_sender> auto receiver) const& noexcept(
-        noexcept(operation<decltype(receiver)>{source_, scheduler_, std::move(receiver)}))
-        requires std::copy_constructible<Source>
+
+    auto connect(this auto&& self, receiver_for_sender<starts_on_sender> auto receiver) noexcept(
+        noexcept(operation<decltype(receiver)>{std::forward_like<decltype(self)>(self.source_),
+                                               self.scheduler_, std::move(receiver)}))
+        requires std::constructible_from<Source,
+                                         decltype(std::forward_like<decltype(self)>(self.source_))>
     {
-        return operation<decltype(receiver)>{source_, scheduler_, std::move(receiver)};
-    }
-    auto connect(receiver_for_sender<starts_on_sender> auto receiver) && noexcept(noexcept(
-        operation<decltype(receiver)>{std::move(source_), scheduler_, std::move(receiver)})) {
-        return operation<decltype(receiver)>{std::move(source_), scheduler_, std::move(receiver)};
+        return operation<decltype(receiver)>{std::forward_like<decltype(self)>(self.source_),
+                                             self.scheduler_, std::move(receiver)};
     }
 
 private:
@@ -147,9 +150,11 @@ private:
 };
 } // namespace detail
 struct starts_on_t {
-    auto operator()(scheduler auto scheduler, sender auto source) const
-        noexcept(noexcept(detail::starts_on_sender{scheduler, std::move(source)})) {
-        return detail::starts_on_sender{scheduler, std::move(source)};
+    auto operator()(scheduler auto scheduler, sender auto&& source) const noexcept(
+        noexcept(detail::starts_on_sender<std::decay_t<decltype(source)>, decltype(scheduler)>{
+            scheduler, std::forward<decltype(source)>(source)})) {
+        return detail::starts_on_sender<std::decay_t<decltype(source)>, decltype(scheduler)>{
+            scheduler, std::forward<decltype(source)>(source)};
     }
 };
 inline constexpr starts_on_t starts_on{};

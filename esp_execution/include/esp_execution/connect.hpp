@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <concepts>
 #include <utility>
 
 #include "esp_execution/concepts.hpp"
@@ -41,11 +42,8 @@ inline constexpr connect_t connect{};
 
 // P2300R10 [exec.snd.concepts]: Sender can be connected to Receiver.
 template <class Sender, class Receiver>
-concept sender_to =
-    sender_in<Sender, env_of_t<Receiver>> &&
-    receiver_of<Receiver, completion_signatures_of_t<Sender, env_of_t<Receiver>>> &&
-    requires(Sender&& sender, Receiver&& receiver) {
-        execution::connect(std::forward<Sender>(sender), std::forward<Receiver>(receiver));
-    };
+concept sender_to = sender_in<Sender, env_of_t<Receiver>> &&
+                    receiver_of<Receiver, completion_signatures_of_t<Sender, env_of_t<Receiver>>> &&
+                    std::invocable<connect_t, Sender, Receiver>;
 
 } // namespace esp::execution

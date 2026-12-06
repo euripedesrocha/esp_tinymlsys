@@ -27,13 +27,22 @@ struct throwing_condition {
     using source = decltype(ex::just(std::optional<throwing_error>{}, std::size_t{}));
     source async_read_some(std::span<std::byte>);
 };
-struct io_env {};
+struct io_env_query : ex::forwarding_query_t {
+    constexpr auto operator()(const auto& env) const noexcept -> decltype(env.query(*this)) {
+        return env.query(*this);
+    }
+};
+struct io_env {
+    auto query(io_env_query) const noexcept -> bool { return true; }
+};
 struct environment_sender {
     using sender_concept = ex::sender_tag;
-    template <class Env>
-        requires std::same_as<Env, io_env>
-    using completion_signatures =
-        ex::completion_signatures<ex::set_value_t(std::optional<std::error_code>, std::size_t)>;
+    template <class Self, class Env>
+        requires std::invocable<io_env_query, const Env&>
+    static consteval auto get_completion_signatures() {
+        return ex::completion_signatures<ex::set_value_t(std::optional<std::error_code>,
+                                                         std::size_t)>{};
+    }
     auto get_env() const noexcept { return ex::empty_env{}; }
 };
 struct environment_io {

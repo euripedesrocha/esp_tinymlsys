@@ -4,6 +4,7 @@
 #pragma once
 
 #include <concepts>
+#include <cstdint>
 #include <exception>
 #include <optional>
 #include <tuple>
@@ -19,6 +20,8 @@
 #include "esp_execution/operation_state.hpp"
 
 namespace esp_execution_test {
+
+enum class completion_kind : std::uint8_t { value, error, stopped };
 
 namespace detail::expect {
 
@@ -209,7 +212,47 @@ void run_and_destroy_inline(esp::execution::sender auto&& sender, Receiver&& rec
     REQUIRE(hook.operation == nullptr);
 }
 
+template <class Env> struct deferred_destroying_receiver {
+    using receiver_concept = esp::execution::receiver_tag;
+
+    [[no_unique_address]] Env env{};
+    destroy_hook* hook = nullptr;
+    completion_kind* observed = nullptr;
+
+    auto get_env() const noexcept -> Env { return env; }
+
+    void set_value(auto&&...) && noexcept {
+        *observed = completion_kind::value;
+        hook->run();
+    }
+    void set_error(auto&&) && noexcept {
+        *observed = completion_kind::error;
+        hook->run();
+    }
+    void set_stopped() && noexcept {
+        *observed = completion_kind::stopped;
+        hook->run();
+    }
+};
+
 } // namespace detail::expect
+
+template <class Env = esp::execution::empty_env>
+auto run_deferred_and_destroy(esp::execution::sender auto&& work, auto&& driver, Env env = {})
+    -> completion_kind {
+    completion_kind observed{};
+    detail::expect::destroy_hook hook{};
+    using receiver_t = detail::expect::deferred_destroying_receiver<Env>;
+    using op_type = decltype(esp::execution::connect(std::forward<decltype(work)>(work),
+                                                     receiver_t{std::move(env), &hook, &observed}));
+    auto* op = new op_type(esp::execution::connect(std::forward<decltype(work)>(work),
+                                                   receiver_t{std::move(env), &hook, &observed}));
+    hook.operation = op;
+    hook.destroy = [](void* erased) noexcept { delete static_cast<op_type*>(erased); };
+    driver(*op);
+    REQUIRE(hook.operation == nullptr);
+    return observed;
+}
 
 // Declarative synchronous completion assertions (empty_env or explicit Env).
 

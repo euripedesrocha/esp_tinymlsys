@@ -13,6 +13,7 @@
 #include "esp_execution/connect.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/completion_storage.hpp"
 #include "esp_execution/support/meta.hpp"
 #include "esp_execution/value_types.hpp"
 #include "esp_freertos_cpp/semaphore.hpp"
@@ -39,17 +40,14 @@ using tuple_for =
 template <class...> struct error_list {};
 
 template <class Sender>
-concept compatible =
-    sender_in<Sender, empty_env> &&
-    std::same_as<error_types_of_t<Sender, empty_env, error_list>, error_list<>> &&
-    execution::support::all_selected_completion_signatures_satisfy_v<
-        completion_signatures_of_t<Sender>, set_value_t,
-        []<class... Values> {
-            return ((std::is_nothrow_constructible_v<std::decay_t<Values>, Values> &&
-                     std::is_nothrow_move_constructible_v<std::decay_t<Values>>) &&
-                    ...);
-        }> &&
-    requires { typename tuple_for<Sender>; };
+concept compatible = sender_in<Sender, empty_env> &&
+                     std::same_as<error_types_of_t<Sender, empty_env, error_list>, error_list<>> &&
+                     execution::support::all_selected_completion_signatures_satisfy_v<
+                         completion_signatures_of_t<Sender>, set_value_t,
+                         []<class... Values> {
+                             return execution::support::storable_completion_arguments<Values...>;
+                         }> &&
+                     requires { typename tuple_for<Sender>; };
 
 template <class Tuple> struct state {
     std::optional<Tuple> result;

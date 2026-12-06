@@ -351,7 +351,8 @@ TEST_CASE("one worker delivers ISR queue rejection and stops both queues",
         execution::just() | execution::continues_on(scheduler), receiver{rejected});
     auto handler = [&](const gptimer_alarm_event_data_t&) noexcept {
         if (post_notification) {
-            context->post(&rejected, receive_notification);
+            esp::execution::freertos::detail::post_to_task_context(*context, &rejected,
+                                                                   receive_notification);
         } else {
             execution::start(rejected_operation);
         }

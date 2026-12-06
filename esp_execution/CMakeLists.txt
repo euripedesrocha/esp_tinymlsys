@@ -1,5 +1,5 @@
 set(execution_sources "task_context.cpp")
-set(execution_dependencies freertos esp_freertos_cpp)
+set(execution_dependencies freertos esp_freertos_cpp log)
 set(execution_private_dependencies)
 idf_build_get_property(execution_target IDF_TARGET)
 if(NOT execution_target STREQUAL "linux")
@@ -18,6 +18,10 @@ idf_component_register(
     PRIV_REQUIRES
         ${execution_private_dependencies}
 )
+
+if(NOT CONFIG_COMPILER_CXX_EXCEPTIONS)
+    message(FATAL_ERROR "esp_execution requires CONFIG_COMPILER_CXX_EXCEPTIONS=y")
+endif()
 
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_26)
 target_compile_options(${COMPONENT_LIB} PUBLIC

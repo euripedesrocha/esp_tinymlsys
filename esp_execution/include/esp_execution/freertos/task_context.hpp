@@ -18,10 +18,14 @@
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
 #include "esp_execution/connect.hpp"
-#include "esp_freertos_cpp/chrono.hpp"
+#include "esp_execution/environment.hpp"
 #include "esp_execution/scheduler.hpp"
+#include "esp_execution/support/operation_state.hpp"
+#include "esp_freertos_cpp/chrono.hpp"
 
 namespace esp::execution::freertos {
+
+class task_context;
 
 enum class schedule_error : std::uint8_t {
     queue_full,
@@ -55,6 +59,9 @@ enum class submission_result : std::uint8_t {
     queue_timeout,
     stopped,
 };
+
+void post_to_task_context(task_context& context, void* state,
+                          void (&complete)(void*, submission_result) noexcept) noexcept;
 
 struct task_job {
     void* state = nullptr;
@@ -90,10 +97,9 @@ public:
     class scheduler {
     public:
         class schedule_sender {
-            template <class Receiver> class operation {
+            template <class Receiver>
+            class operation : public execution::support::immovable_operation<operation<Receiver>> {
             public:
-                using operation_state_concept = operation_state_tag;
-
                 operation(
                     task_context& context, submission_policy policy,
                     Receiver
@@ -101,15 +107,6 @@ public:
                                                is_nothrow_copy_constructible_v<submission_policy> &&
                                            std::is_nothrow_move_constructible_v<Receiver>)
                     : context_{&context}, policy_{policy}, receiver_{std::move(receiver)} {}
-
-                operation(const operation&) =
-                    delete ("a queued operation uniquely owns its receiver");
-                operation(operation&&) =
-                    delete ("the task queue retains the operation state's address");
-                operation& operator=(const operation&) =
-                    delete ("a queued operation uniquely owns its receiver");
-                operation& operator=(operation&&) =
-                    delete ("the task queue retains the operation state's address");
 
                 void start() & noexcept {
                     const auto outcome = context_->submit({this, complete}, policy_);
@@ -139,23 +136,12 @@ public:
 
                 task_context* context_;
                 submission_policy policy_;
-                Receiver receiver_;
+                [[no_unique_address]] Receiver receiver_;
             };
 
         public:
             using sender_concept = sender_tag;
 
-            struct environment {
-                task_context* context;
-                submission_policy policy;
-
-                [[nodiscard]] auto query(get_completion_scheduler_t<set_value_t>) const noexcept
-                    -> scheduler {
-                    return scheduler{*context, policy};
-                }
-            };
-
-            template <class Env>
             using completion_signatures =
                 execution::completion_signatures<execution::set_value_t(),
                                                  execution::set_error_t(schedule_error),
@@ -164,12 +150,12 @@ public:
             explicit schedule_sender(task_context& context, submission_policy policy) noexcept
                 : context_{&context}, policy_{policy} {}
 
-            [[nodiscard]] auto get_env() const noexcept -> environment {
-                return {context_, policy_};
+            [[nodiscard]] auto get_env() const noexcept {
+                return prop{get_completion_scheduler<set_value_t>, scheduler{*context_, policy_}};
             }
 
             [[nodiscard]] auto
-            connect(execution::receiver_of<completion_signatures<empty_env>> auto&& receiver) const
+            connect(execution::receiver_of<completion_signatures> auto&& receiver) const
                 noexcept(noexcept(operation<std::decay_t<decltype(receiver)>>{
                     *context_, policy_, std::forward<decltype(receiver)>(receiver)})) {
                 using receiver_type = std::decay_t<decltype(receiver)>;
@@ -221,12 +207,15 @@ public:
         return scheduler{*this, policy};
     }
 
-    void post(void* state, void (&complete)(void*, detail::submission_result) noexcept) noexcept;
-
     /** Stops accepting work; may block until the queue has room for the stop marker. */
     void finish() noexcept;
 
 private:
+    friend void detail::post_to_task_context(
+        task_context& context, void* state,
+        void (&complete)(void*, detail::submission_result) noexcept) noexcept;
+
+    void post(void* state, void (&complete)(void*, detail::submission_result) noexcept) noexcept;
     [[nodiscard]] auto submit(detail::task_job job, submission_policy policy) noexcept
         -> detail::submission_result;
     void submit_from_isr(const detail::task_job& job) noexcept;
@@ -240,5 +229,14 @@ private:
     TaskHandle_t task_ = nullptr;
     std::atomic_bool accepting_ = true;
 };
+
+namespace detail {
+
+inline void post_to_task_context(task_context& context, void* state,
+                                 void (&complete)(void*, submission_result) noexcept) noexcept {
+    context.post(state, complete);
+}
+
+} // namespace detail
 
 } // namespace esp::execution::freertos

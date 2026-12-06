@@ -123,7 +123,6 @@ struct pending_completion {
 // The producer keeps only an address until completion, just like an ISR source.
 struct deferred_sender {
     using sender_concept = execution::sender_tag;
-    template <class Env>
     using completion_signatures =
         execution::completion_signatures<execution::set_value_t(int), execution::set_stopped_t()>;
     pending_completion& pending;
@@ -145,10 +144,11 @@ struct deferred_sender {
             pending.complete = [](void* address) noexcept {
                 auto& self = *static_cast<operation*>(address);
                 auto* gate = self.pending.completion_return_gate;
-                if (self.pending.stop)
+                if (self.pending.stop) {
                     execution::set_stopped(std::move(self.receiver));
-                else
+                } else {
                     execution::set_value(std::move(self.receiver), 42);
+                }
                 // The waiter can destroy this operation during completion.
                 // Only the independently owned gate may be used afterward.
                 if (gate) {
@@ -218,8 +218,9 @@ auto complete_on_other_core(bool stopped, Dispatch dispatch) -> remote_completio
             vTaskSuspend(nullptr);
         },
         "remote_waiter", 4096, &state, tskIDLE_PRIORITY + 3, &waiter, 0);
-    if (waiter_created != pdPASS)
+    if (waiter_created != pdPASS) {
         std::abort();
+    }
     TaskHandle_t producer = nullptr;
     const auto producer_created = xTaskCreatePinnedToCore(
         [](void* argument) {
@@ -237,8 +238,9 @@ auto complete_on_other_core(bool stopped, Dispatch dispatch) -> remote_completio
         },
         "remote_producer", 4096, &state, tskIDLE_PRIORITY + 3, &producer, 1);
     // A live waiter borrows this fixture, so creation failure cannot unwind it.
-    if (producer_created != pdPASS)
+    if (producer_created != pdPASS) {
         std::abort();
+    }
     esp_freertos_cpp_test::wait_for_completion(waiter_done);
     esp_freertos_cpp_test::wait_for_completion(producer_done);
     esp_freertos_cpp_test::join_suspended_task(waiter);

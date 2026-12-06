@@ -21,9 +21,7 @@
 #include "esp_execution/sender_adaptor.hpp"
 #include "esp_execution/just.hpp"
 #include "esp_execution/then.hpp"
-#include "esp_execution/upon_error.hpp"
-#include "esp_execution/upon_stopped.hpp"
-#include "esp_execution/let_value.hpp"
+#include "esp_execution/let.hpp"
 #include "esp_execution/continues_on.hpp"
 #include "esp_execution/starts_on.hpp"
 
