@@ -1046,7 +1046,8 @@ TEST_CASE("sender adaptor closures compose with operator| per C++26",
     });
 }
 
-TEST_CASE("read_env queries receiver environments", "[environment][read_env]") {
+TEST_CASE("read_env queries receiver environments and passes through affine()",
+          "[environment][read_env]") {
     using read_alpha = decltype(read_env(read_alpha_query{}));
     STATIC_REQUIRE(dependent_sender<read_alpha>);
     STATIC_REQUIRE_FALSE(sender_in<read_alpha>);
@@ -1054,6 +1055,22 @@ TEST_CASE("read_env queries receiver environments", "[environment][read_env]") {
     STATIC_REQUIRE(sender_in<read_alpha, prop<read_alpha_query, int>>);
     STATIC_REQUIRE(std::same_as<completion_signatures_of_t<read_alpha, prop<read_alpha_query, int>>,
                                 completion_signatures<set_value_t(int)>>);
+
+    {
+        int active = 0;
+        esp_execution_test::test_run_loop loop{.id = 3};
+        const auto affine_env = env{prop{read_alpha_query{}, 42},
+                                    prop{get_start_scheduler, loop.get_scheduler(active)}};
+        using rcvr_t = esp_execution_test::capture_receiver<int, void, decltype(affine_env)>;
+        STATIC_REQUIRE(
+            std::same_as<decltype(connect(read_env(read_alpha_query{}) | affine(),
+                                          std::declval<rcvr_t>())),
+                         decltype(connect(read_env(read_alpha_query{}), std::declval<rcvr_t>()))>);
+        auto op = esp_execution_test::connect_capture<int>(read_env(read_alpha_query{}) | affine(),
+                                                           affine_env);
+        op.start();
+        REQUIRE((op.valued() && op.value() == 42 && loop.schedule_count == 0));
+    }
 
     esp_execution_test::expect_value_with_env(read_env(read_alpha_query{}),
                                               prop{read_alpha_query{}, 42}, 42);

@@ -26,5 +26,6 @@
 #include "esp_execution/let.hpp"
 #include "esp_execution/continues_on.hpp"
 #include "esp_execution/starts_on.hpp"
+#include "esp_execution/affine.hpp"
 
 // IWYU pragma: end_exports

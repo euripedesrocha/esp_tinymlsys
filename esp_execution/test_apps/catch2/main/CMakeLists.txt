@@ -7,6 +7,7 @@ set(portable_sources
     "test_scheduler.cpp"
     "test_continues_on.cpp"
     "test_starts_on.cpp"
+    "test_affine.cpp"
 )
 set(extension_sources
     "ext/test_callback_sender.cpp"
