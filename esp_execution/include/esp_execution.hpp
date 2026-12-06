@@ -27,5 +27,6 @@
 #include "esp_execution/continues_on.hpp"
 #include "esp_execution/starts_on.hpp"
 #include "esp_execution/affine.hpp"
+#include "esp_execution/as_awaitable.hpp"
 
 // IWYU pragma: end_exports
