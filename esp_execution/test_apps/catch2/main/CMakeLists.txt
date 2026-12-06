@@ -16,6 +16,7 @@ set(extension_sources
     "ext/test_expected.cpp"
     "ext/test_sequence.cpp"
     "ext/test_async_generator.cpp"
+    "ext/test_isr_latch.cpp"
     "ext/test_repeat.cpp"
     "ext/test_repeat_n.cpp"
     "ext/test_repeat_until.cpp"
