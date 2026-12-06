@@ -5,7 +5,11 @@ CompileFlags:
   CompilationDatabase: esp_tensor/test/build
   # Keep parsing after unsupported C++26 syntax so later overload resolution
   # does not use an incomplete AST. Preserve the original diagnostics.
-  Add: [-ferror-limit=0]
+  # Stub out C++26 contract syntax for clangd only (GCC 16 compiles real contracts).
+  Add:
+    - -ferror-limit=0
+    - "-Dpre(...)="
+    - "-Dcontract_assert(...)=((void)0)"
   # Keep language and ABI flags; discard only GCC options clang cannot parse.
   Remove:
     - -fcontracts
@@ -26,6 +30,18 @@ CompileFlags:
   CompilationDatabase: esp_execution/test_apps/catch2/build_esp32s3_core
 ---
 If:
+  PathMatch: esp_execution/examples/gptimer_periodic_blink/.*
+CompileFlags:
+  CompilationDatabase: esp_execution/examples/gptimer_periodic_blink/build
+  Remove: [-mlongcalls]
+---
+If:
+  PathMatch: esp_execution/examples/i2c_imu/.*
+CompileFlags:
+  CompilationDatabase: esp_execution/examples/i2c_imu/build
+  Remove: [-mlongcalls]
+---
+If:
   PathMatch: esp_freertos_cpp/.*
 CompileFlags:
   CompilationDatabase: esp_execution/test_apps/catch2/build_linux_core
@@ -34,3 +50,8 @@ If:
   PathMatch: esp_memory/.*
 CompileFlags:
   CompilationDatabase: esp_memory/test_apps/catch2/build
+---
+If:
+  PathMatch: esp_platform_cpp/test_apps/host/.*
+CompileFlags:
+  CompilationDatabase: esp_platform_cpp/test_apps/host/build_linux_unit
