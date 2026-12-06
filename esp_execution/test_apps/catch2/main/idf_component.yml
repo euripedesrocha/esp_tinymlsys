@@ -11,5 +11,3 @@ dependencies:
   esp_platform_cpp:
     version: "*"
     override_path: ../../../../esp_platform_cpp
-    rules:
-      - if: "target != linux"

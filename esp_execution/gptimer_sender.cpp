@@ -29,34 +29,34 @@ auto gptimer_source::alarm_ticks(std::chrono::nanoseconds delay) const noexcept 
     return whole_ticks + fraction + 1;
 }
 
-void gptimer_source::arm(const completion& endpoint, std::chrono::nanoseconds delay) noexcept {
+void gptimer_source::arm(completion& endpoint, std::chrono::nanoseconds delay) noexcept {
     if (pending_ != nullptr) {
-        endpoint.set_error(gptimer_alarm_error::busy);
+        endpoint.finish(gptimer_alarm_error::busy);
         return;
     }
     if (stop_error_ != ESP_OK) {
-        endpoint.set_error(stop_error_);
+        endpoint.finish(stop_error_);
         return;
     }
     const auto ticks = alarm_ticks(delay);
     if (ticks == 0) {
-        endpoint.set_error(gptimer_alarm_error::deadline_out_of_range);
+        endpoint.finish(gptimer_alarm_error::deadline_out_of_range);
         return;
     }
     if (const auto reset = timer_.set_count(0); !reset) {
-        endpoint.set_error(reset.error());
+        endpoint.finish(reset.error());
         return;
     }
     const gptimer_alarm_config_t alarm{.alarm_count = ticks, .reload_count = 0, .flags = {}};
     if (const auto configured = timer_.set_alarm(alarm); !configured) {
-        endpoint.set_error(configured.error());
+        endpoint.finish(configured.error());
         return;
     }
 
     pending_ = std::addressof(endpoint);
     if (const auto started = timer_.start(); !started) {
         pending_ = nullptr;
-        endpoint.set_error(started.error());
+        endpoint.finish(started.error());
     }
 }
 
@@ -70,19 +70,19 @@ bool gptimer_source::on_alarm(gptimer_handle_t /*timer*/,
 void gptimer_source::deliver_alarm(void* context,
                                    freertos::detail::submission_result outcome) noexcept {
     auto& self = *static_cast<gptimer_source*>(context);
-    const auto* endpoint = std::exchange(self.pending_, nullptr);
+    auto* endpoint = std::exchange(self.pending_, nullptr);
     if (endpoint == nullptr) {
         return;
     }
     self.stop_error_ = self.timer_.stop().error_or(ESP_OK);
     if (outcome == freertos::detail::submission_result::stopped) {
-        endpoint->set_stopped();
+        endpoint->finish(set_stopped_t{});
     } else if (self.stop_error_ != ESP_OK) {
-        endpoint->set_error(self.stop_error_);
+        endpoint->finish(self.stop_error_);
     } else if (outcome == freertos::detail::submission_result::queue_full) {
-        endpoint->set_error(freertos::schedule_error::queue_full);
+        endpoint->finish(freertos::schedule_error::queue_full);
     } else {
-        endpoint->set_value();
+        endpoint->finish(std::monostate{});
     }
 }
 

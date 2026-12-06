@@ -2,8 +2,11 @@
 #pragma once
 
 #include <chrono>
+#include <concepts>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "esp_execution/continues_on.hpp"
 #include "esp_execution/ext/callback_sender.hpp"
@@ -21,7 +24,9 @@ public:
         execution::completion_signatures<set_value_t(), set_error_t(esp_err_t),
                                          set_error_t(gptimer_alarm_error),
                                          set_error_t(freertos::schedule_error), set_stopped_t()>;
-    using completion = ext::callback_completion_ref<completion_signatures>;
+    using alarm_outcome = std::variant<std::monostate, esp_err_t, gptimer_alarm_error,
+                                       freertos::schedule_error, set_stopped_t>;
+    using completion = ext::callback_node<alarm_outcome>;
 
     explicit gptimer_source(freertos::task_context& worker,
                             const gptimer_config_t& configuration = {
@@ -48,20 +53,35 @@ private:
     struct alarm_request {
         using state_type = alarm_request;
         using completion_signatures = gptimer_source::completion_signatures;
+        using outcome_type = alarm_outcome;
         gptimer_source* source;
         std::chrono::nanoseconds delay;
 
-        void start(const completion& endpoint) noexcept { source->arm(endpoint, delay); }
+        void start(completion& endpoint) noexcept { source->arm(endpoint, delay); }
+
+        static void deliver(auto&& receiver, alarm_outcome&& outcome) noexcept {
+            std::visit(
+                [&]<class Value>(Value&& value) noexcept {
+                    if constexpr (std::same_as<std::remove_cvref_t<Value>, std::monostate>) {
+                        execution::set_value(std::move(receiver));
+                    } else if constexpr (std::same_as<std::remove_cvref_t<Value>, set_stopped_t>) {
+                        execution::set_stopped(std::move(receiver));
+                    } else {
+                        execution::set_error(std::move(receiver), std::forward<Value>(value));
+                    }
+                },
+                std::move(outcome));
+        }
     };
 
     static bool on_alarm(gptimer_handle_t timer, const gptimer_alarm_event_data_t* event,
                          void* context) noexcept;
     static void deliver_alarm(void* context, freertos::detail::submission_result outcome) noexcept;
-    void arm(const completion& endpoint, std::chrono::nanoseconds delay) noexcept;
+    void arm(completion& endpoint, std::chrono::nanoseconds delay) noexcept;
     auto alarm_ticks(std::chrono::nanoseconds delay) const noexcept -> std::uint64_t;
 
     freertos::task_context& worker_;
-    const completion* pending_ = nullptr;
+    completion* pending_ = nullptr;
     esp_err_t stop_error_ = ESP_OK;
     esp::platform::gptimer timer_;
 };

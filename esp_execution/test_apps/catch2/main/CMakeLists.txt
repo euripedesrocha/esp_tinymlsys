@@ -42,8 +42,13 @@ if(NOT IDF_TARGET STREQUAL "linux")
     list(APPEND peripheral_dependencies esp_timer)
 endif()
 if(IDF_TARGET STREQUAL "esp32s3" AND NOT CONFIG_GPTIMER_ISR_CACHE_SAFE)
-    list(APPEND peripheral_sources "test_idf_gptimer_wait.cpp" "test_interrupt_scheduler.cpp")
+    list(APPEND peripheral_sources "test_idf_gptimer_wait.cpp" "test_interrupt_scheduler.cpp"
+        "test_idf_periodic_sources.cpp")
     list(APPEND peripheral_dependencies esp_driver_gptimer esp_timer esp_system)
+endif()
+if(IDF_TARGET STREQUAL "linux")
+    list(APPEND peripheral_sources "test_idf_gptimer_host.cpp" "../../../gptimer_sender.cpp")
+    list(APPEND peripheral_dependencies esp_platform_cpp)
 endif()
 idf_component_register(
     SRCS

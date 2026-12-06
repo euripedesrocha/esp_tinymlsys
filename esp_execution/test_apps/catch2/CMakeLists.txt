@@ -17,6 +17,11 @@ if(IDF_TARGET STREQUAL "linux")
         OPTIONS "RC_ENABLE_TESTS OFF" "RC_ENABLE_EXAMPLES OFF"
                 "RC_ENABLE_CATCH OFF" "RC_ENABLE_GTEST OFF"
                 "RC_INSTALL_ALL_EXTRAS OFF")
+    list(APPEND EXTRA_COMPONENT_DIRS
+        "${CMAKE_CURRENT_LIST_DIR}/host_components/esp_driver_i2c"
+        "${CMAKE_CURRENT_LIST_DIR}/host_components/esp_driver_gptimer"
+        "${CMAKE_CURRENT_LIST_DIR}/host_components/esp_event"
+        "${CMAKE_CURRENT_LIST_DIR}/host_components/esp_hal_timg")
 endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
