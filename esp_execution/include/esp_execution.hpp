@@ -6,6 +6,7 @@
 // IWYU pragma: begin_exports
 
 // Core vocabulary and concepts.
+#include "esp_execution/completion_signatures.hpp"
 #include "esp_execution/concepts.hpp"
 #include "esp_execution/environment.hpp"
 #include "esp_execution/value_types.hpp"

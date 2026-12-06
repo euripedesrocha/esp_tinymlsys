@@ -6,17 +6,10 @@
 #include <cstddef>
 #include <type_traits>
 
-#include "esp_execution/detail/meta.hpp"
+#include "esp_execution/completion_signatures.hpp"
+#include "esp_execution/support/meta.hpp"
 
-namespace esp::execution {
-
-struct set_value_t;
-struct set_error_t;
-struct set_stopped_t;
-
-template <class... Signatures> struct completion_signatures {};
-
-namespace detail {
+namespace esp::execution::support {
 
 template <class Type>
 concept valid_completion_argument = std::is_object_v<Type> || std::is_reference_v<Type>;
@@ -91,9 +84,7 @@ inline constexpr bool all_selected_completion_signatures_satisfy_v =
     }>;
 
 template <class... SignaturesList>
-using completion_signatures_cat_t = [:deduplicate_type_list(concatenate_type_lists(
-                                          ^^completion_signatures, {
-                                                                       ^^SignaturesList...})):];
+using completion_signatures_cat_t = concat_unique_into_t<completion_signatures, SignaturesList...>;
 
 // Transform.operator()<Tag, Arguments...>() supplies a signature-list type carrier.
 // Concatenate those lists, retaining only the first occurrence of each signature.
@@ -138,5 +129,4 @@ template <class Signatures, class Tag>
 inline constexpr std::size_t count_completion_signatures_v =
     count_completion_signatures<Signatures, Tag>::value;
 
-} // namespace detail
-} // namespace esp::execution
+} // namespace esp::execution::support

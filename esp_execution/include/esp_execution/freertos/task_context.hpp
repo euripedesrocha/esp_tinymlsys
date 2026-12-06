@@ -169,7 +169,7 @@ public:
             }
 
             [[nodiscard]] auto
-            connect(execution::detail::receiver_for_sender<schedule_sender> auto&& receiver) const
+            connect(execution::receiver_of<completion_signatures<empty_env>> auto&& receiver) const
                 noexcept(noexcept(operation<std::decay_t<decltype(receiver)>>{
                     *context_, policy_, std::forward<decltype(receiver)>(receiver)})) {
                 using receiver_type = std::decay_t<decltype(receiver)>;

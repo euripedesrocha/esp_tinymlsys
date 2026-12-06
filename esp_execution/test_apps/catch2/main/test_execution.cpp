@@ -11,8 +11,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "esp_execution.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
-#include "esp_execution/detail/completion_storage.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/completion_storage.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
 
 namespace {
 
@@ -358,11 +359,11 @@ inline constexpr auto undefined_signature_mapping = []<class... Arguments>
 
 template <class SignatureList, auto Transform>
 concept can_map_completion_signatures =
-    requires { typename detail::map_completion_signatures_t<SignatureList, Transform>; };
+    requires { typename support::map_completion_signatures_t<SignatureList, Transform>; };
 
 template <class SignatureList, auto Transform>
 concept can_form_completion_storage =
-    requires { typename detail::completion_storage_t<SignatureList, Transform>; };
+    requires { typename support::completion_storage_t<SignatureList, Transform>; };
 
 } // namespace
 
@@ -463,8 +464,8 @@ TEST_CASE("sender storage types establish their structural invariants", "[concep
     STATIC_REQUIRE_FALSE(can_form_type<detail::just_sender, set_error_t>);
     STATIC_REQUIRE_FALSE(can_form_type<detail::just_sender, set_stopped_t, int>);
     STATIC_REQUIRE_FALSE(can_form_type<detail::just_sender, set_value_t, copy_only_value>);
-    STATIC_REQUIRE(can_form_type<detail::sender_adaptor_binding, increment_callable>);
-    STATIC_REQUIRE_FALSE(can_form_type<detail::sender_adaptor_binding, copy_only_value>);
+    STATIC_REQUIRE(can_form_type<support::sender_adaptor_binding, increment_callable>);
+    STATIC_REQUIRE_FALSE(can_form_type<support::sender_adaptor_binding, copy_only_value>);
 }
 
 TEST_CASE("then checks receiver compatibility at connection", "[then][concepts]") {
@@ -498,24 +499,24 @@ TEST_CASE("reflected type lists concatenate and deduplicate without reordering",
           "[signatures][meta]") {
     using alias = int;
     using function = void(int&);
-    using first = detail::type_list<alias, const int, int&, function>;
+    using first = support::type_list<alias, const int, int&, function>;
     using second = std::tuple<function, long, int&, int>;
-    STATIC_REQUIRE(std::same_as<detail::type_list_cat_t<>, detail::type_list<>>);
-    STATIC_REQUIRE(std::same_as<detail::unique_types_t<>, detail::type_list<>>);
-    STATIC_REQUIRE(
-        std::same_as<detail::type_list_cat_t<detail::type_list<>, first, second>,
-                     detail::type_list<int, const int, int&, function, function, long, int&, int>>);
+    STATIC_REQUIRE(std::same_as<support::type_list_cat_t<>, support::type_list<>>);
+    STATIC_REQUIRE(std::same_as<support::unique_types_t<>, support::type_list<>>);
+    STATIC_REQUIRE(std::same_as<
+                   support::type_list_cat_t<support::type_list<>, first, second>,
+                   support::type_list<int, const int, int&, function, function, long, int&, int>>);
     STATIC_REQUIRE(
         std::same_as<
-            detail::unique_types_t<alias, const int, int&, function, function, long, int&, int>,
-            detail::type_list<int, const int, int&, function, long>>);
-    using merged = detail::completion_signatures_cat_t<
+            support::unique_types_t<alias, const int, int&, function, function, long, int&, int>,
+            support::type_list<int, const int, int&, function, long>>);
+    using merged = support::completion_signatures_cat_t<
         completion_signatures<set_error_t(long), set_value_t(int&)>, completion_signatures<>,
         completion_signatures<set_value_t(int&), set_stopped_t(), set_error_t(long)>>;
     STATIC_REQUIRE(
         std::same_as<merged,
                      completion_signatures<set_error_t(long), set_value_t(int&), set_stopped_t()>>);
-    STATIC_REQUIRE(std::same_as<detail::completion_signatures_cat_t<>, completion_signatures<>>);
+    STATIC_REQUIRE(std::same_as<support::completion_signatures_cat_t<>, completion_signatures<>>);
 }
 
 TEST_CASE("completion signatures describe sender outcomes", "[signatures]") {
@@ -533,27 +534,27 @@ TEST_CASE("completion signature mapping flattens and deduplicates its results", 
     using replacement =
         completion_signatures<set_error_t(long), set_value_t(short), set_error_t(long)>;
     using mapped =
-        detail::map_completion_signatures_t<input,
-                                            replace_selected_signature<set_value_t, replacement>>;
+        support::map_completion_signatures_t<input,
+                                             replace_selected_signature<set_value_t, replacement>>;
     STATIC_REQUIRE(
         std::same_as<
             mapped, completion_signatures<set_error_t(long), set_value_t(short), set_stopped_t()>>);
     STATIC_REQUIRE(
-        std::same_as<detail::map_completion_signatures_t<
+        std::same_as<support::map_completion_signatures_t<
                          input, replace_selected_signature<set_value_t, completion_signatures<>>>,
                      completion_signatures<set_error_t(long), set_stopped_t()>>);
-    STATIC_REQUIRE(std::same_as<detail::map_completion_signatures_t<
+    STATIC_REQUIRE(std::same_as<support::map_completion_signatures_t<
                                     completion_signatures<set_value_t(int), set_value_t(long)>,
                                     replace_selected_signature<set_value_t, replacement>>,
                                 completion_signatures<set_error_t(long), set_value_t(short)>>);
     STATIC_REQUIRE(
-        std::same_as<detail::map_completion_signatures_t<
+        std::same_as<support::map_completion_signatures_t<
                          completion_signatures<set_value_t(int&), set_error_t(const long&)>,
                          replace_selected_signature<set_error_t, completion_signatures<>>>,
                      completion_signatures<set_value_t(int&)>>);
     // No input signatures means the mapping must not be instantiated.
-    STATIC_REQUIRE(std::same_as<detail::map_completion_signatures_t<completion_signatures<>,
-                                                                    undefined_signature_mapping>,
+    STATIC_REQUIRE(std::same_as<support::map_completion_signatures_t<completion_signatures<>,
+                                                                     undefined_signature_mapping>,
                                 completion_signatures<>>);
 }
 
@@ -562,17 +563,17 @@ TEST_CASE("completion signature transformations receive the tag and original arg
     constexpr auto as_tuple = []<class Tag, class... Arguments> {
         return std::type_identity<std::tuple<Tag, Arguments...>>{};
     };
-    STATIC_REQUIRE(std::same_as<detail::apply_completion_signature_t<set_value_t(int&), as_tuple>,
+    STATIC_REQUIRE(std::same_as<support::apply_completion_signature_t<set_value_t(int&), as_tuple>,
                                 std::tuple<set_value_t, int&>>);
     STATIC_REQUIRE(
-        std::same_as<detail::apply_completion_signature_t<set_error_t(const long&), as_tuple>,
+        std::same_as<support::apply_completion_signature_t<set_error_t(const long&), as_tuple>,
                      std::tuple<set_error_t, const long&>>);
-    STATIC_REQUIRE(std::same_as<detail::apply_completion_signature_t<set_value_t(), as_tuple>,
+    STATIC_REQUIRE(std::same_as<support::apply_completion_signature_t<set_value_t(), as_tuple>,
                                 std::tuple<set_value_t>>);
-    STATIC_REQUIRE(std::same_as<detail::apply_completion_signature_t<set_stopped_t(), as_tuple>,
+    STATIC_REQUIRE(std::same_as<support::apply_completion_signature_t<set_stopped_t(), as_tuple>,
                                 std::tuple<set_stopped_t>>);
-    STATIC_REQUIRE_FALSE(detail::completion_signature_transformable<int, as_tuple>);
-    STATIC_REQUIRE_FALSE(detail::completion_signature_transformable<int(int), as_tuple>);
+    STATIC_REQUIRE_FALSE(support::completion_signature_transformable<int, as_tuple>);
+    STATIC_REQUIRE_FALSE(support::completion_signature_transformable<int(int), as_tuple>);
 }
 
 TEST_CASE("completion transformations reject unavailable calls and malformed results cleanly",
@@ -589,13 +590,13 @@ TEST_CASE("completion transformations reject unavailable calls and malformed res
     STATIC_REQUIRE(can_map_completion_signatures<value, value_only>);
     STATIC_REQUIRE_FALSE(can_map_completion_signatures<mixed, value_only>);
     STATIC_REQUIRE_FALSE(can_form_completion_storage<mixed, value_only>);
-    STATIC_REQUIRE_FALSE(detail::completion_signature_transformable<set_value_t(int), not_a_type>);
+    STATIC_REQUIRE_FALSE(support::completion_signature_transformable<set_value_t(int), not_a_type>);
     STATIC_REQUIRE_FALSE(can_map_completion_signatures<value, not_a_type>);
     STATIC_REQUIRE_FALSE(can_form_completion_storage<value, not_a_type>);
     STATIC_REQUIRE_FALSE(can_map_completion_signatures<value, not_signatures>);
     STATIC_REQUIRE_FALSE(can_map_completion_signatures<int, value_only>);
     STATIC_REQUIRE_FALSE(can_form_completion_storage<int, value_only>);
-    STATIC_REQUIRE(std::same_as<detail::completion_storage_t<value, not_signatures>,
+    STATIC_REQUIRE(std::same_as<support::completion_storage_t<value, not_signatures>,
                                 std::variant<std::monostate, int>>);
 }
 
@@ -608,7 +609,7 @@ TEST_CASE("completion storage keeps the first occurrence of each transformed alt
         completion_signatures<set_value_t(int&), set_error_t(const long&), set_value_t(const int&),
                               set_stopped_t(), set_error_t(long)>;
     STATIC_REQUIRE(
-        std::same_as<detail::completion_storage_t<input, decayed_tuple>,
+        std::same_as<support::completion_storage_t<input, decayed_tuple>,
                      std::variant<std::monostate, std::tuple<set_value_t, int>,
                                   std::tuple<set_error_t, long>, std::tuple<set_stopped_t>>>);
     constexpr auto value_storage = []<class Tag, class... Arguments> {
@@ -618,29 +619,30 @@ TEST_CASE("completion storage keeps the first occurrence of each transformed alt
             return std::type_identity<std::monostate>{};
         }
     };
-    STATIC_REQUIRE(std::same_as<detail::completion_storage_t<input, value_storage>,
+    STATIC_REQUIRE(std::same_as<support::completion_storage_t<input, value_storage>,
                                 std::variant<std::monostate, std::tuple<int>>>);
     STATIC_REQUIRE(
         std::same_as<
-            detail::completion_storage_t<completion_signatures<>, undefined_signature_mapping>,
+            support::completion_storage_t<completion_signatures<>, undefined_signature_mapping>,
             std::variant<std::monostate>>);
 }
 
 TEST_CASE("completion signature predicates check every signature", "[signatures][concepts]") {
     constexpr auto is_value = []<class Signature> {
-        return detail::completion_signature_matches_tag_v<Signature, set_value_t>;
+        return support::completion_signature_matches_tag_v<Signature, set_value_t>;
     };
 
-    STATIC_REQUIRE(detail::all_completion_signatures_satisfy_v<completion_signatures<>, is_value>);
-    STATIC_REQUIRE(detail::all_completion_signatures_satisfy_v<completion_signatures<set_value_t()>,
-                                                               is_value>);
-    STATIC_REQUIRE(detail::all_completion_signatures_satisfy_v<
+    STATIC_REQUIRE(support::all_completion_signatures_satisfy_v<completion_signatures<>, is_value>);
+    STATIC_REQUIRE(
+        support::all_completion_signatures_satisfy_v<completion_signatures<set_value_t()>,
+                                                     is_value>);
+    STATIC_REQUIRE(support::all_completion_signatures_satisfy_v<
                    completion_signatures<set_value_t(), set_value_t(int)>, is_value>);
-    STATIC_REQUIRE_FALSE(detail::all_completion_signatures_satisfy_v<
+    STATIC_REQUIRE_FALSE(support::all_completion_signatures_satisfy_v<
                          completion_signatures<set_error_t(int), set_value_t()>, is_value>);
-    STATIC_REQUIRE_FALSE(detail::all_completion_signatures_satisfy_v<
+    STATIC_REQUIRE_FALSE(support::all_completion_signatures_satisfy_v<
                          completion_signatures<set_value_t(), set_stopped_t()>, is_value>);
-    STATIC_REQUIRE_FALSE(detail::all_completion_signatures_satisfy_v<int, is_value>);
+    STATIC_REQUIRE_FALSE(support::all_completion_signatures_satisfy_v<int, is_value>);
 }
 
 TEST_CASE("selected completion predicates inspect only their channel's arguments",
@@ -649,45 +651,44 @@ TEST_CASE("selected completion predicates inspect only their channel's arguments
     using value_and_terminals =
         completion_signatures<set_value_t(int), set_error_t(long), set_stopped_t()>;
 
-    STATIC_REQUIRE(detail::all_selected_completion_signatures_satisfy_v<value_and_terminals,
-                                                                        set_value_t, is_int>);
-    STATIC_REQUIRE_FALSE(detail::all_selected_completion_signatures_satisfy_v<value_and_terminals,
-                                                                              set_error_t, is_int>);
+    STATIC_REQUIRE(support::all_selected_completion_signatures_satisfy_v<value_and_terminals,
+                                                                         set_value_t, is_int>);
     STATIC_REQUIRE_FALSE(
-        detail::all_selected_completion_signatures_satisfy_v<
+        support::all_selected_completion_signatures_satisfy_v<value_and_terminals, set_error_t,
+                                                              is_int>);
+    STATIC_REQUIRE_FALSE(
+        support::all_selected_completion_signatures_satisfy_v<
             completion_signatures<set_value_t(int), set_value_t(long)>, set_value_t, is_int>);
-    STATIC_REQUIRE(detail::all_selected_completion_signatures_satisfy_v<
+    STATIC_REQUIRE(support::all_selected_completion_signatures_satisfy_v<
                    completion_signatures<set_error_t(int), set_value_t(), set_stopped_t()>,
                    set_error_t, is_int>);
 
     // is_int cannot be called without a template argument. These channels must
     // be skipped, not merely have their predicate results discarded.
-    STATIC_REQUIRE(
-        detail::all_selected_completion_signatures_satisfy_v<completion_signatures<set_stopped_t()>,
-                                                             set_value_t, is_int>);
-    STATIC_REQUIRE(detail::all_selected_completion_signatures_satisfy_v<completion_signatures<>,
-                                                                        set_value_t, is_int>);
+    STATIC_REQUIRE(support::all_selected_completion_signatures_satisfy_v<
+                   completion_signatures<set_stopped_t()>, set_value_t, is_int>);
+    STATIC_REQUIRE(support::all_selected_completion_signatures_satisfy_v<completion_signatures<>,
+                                                                         set_value_t, is_int>);
     STATIC_REQUIRE_FALSE(
-        detail::all_selected_completion_signatures_satisfy_v<int, set_value_t, is_int>);
+        support::all_selected_completion_signatures_satisfy_v<int, set_value_t, is_int>);
 
     constexpr auto no_arguments = []<class... Arguments> { return sizeof...(Arguments) == 0; };
+    STATIC_REQUIRE(support::all_selected_completion_signatures_satisfy_v<
+                   completion_signatures<set_stopped_t()>, set_stopped_t, no_arguments>);
     STATIC_REQUIRE(
-        detail::all_selected_completion_signatures_satisfy_v<completion_signatures<set_stopped_t()>,
-                                                             set_stopped_t, no_arguments>);
-    STATIC_REQUIRE(
-        detail::all_selected_completion_signatures_satisfy_v<completion_signatures<set_value_t()>,
-                                                             set_value_t, no_arguments>);
+        support::all_selected_completion_signatures_satisfy_v<completion_signatures<set_value_t()>,
+                                                              set_value_t, no_arguments>);
     STATIC_REQUIRE_FALSE(
-        detail::all_selected_completion_signatures_satisfy_v<value_and_terminals, set_value_t,
-                                                             no_arguments>);
+        support::all_selected_completion_signatures_satisfy_v<value_and_terminals, set_value_t,
+                                                              no_arguments>);
 
     constexpr auto borrowed_arguments = []<class... Arguments> {
         return std::same_as<std::tuple<Arguments...>, std::tuple<int&, const long&>>;
     };
-    STATIC_REQUIRE(detail::all_selected_completion_signatures_satisfy_v<
+    STATIC_REQUIRE(support::all_selected_completion_signatures_satisfy_v<
                    completion_signatures<set_value_t(int&, const long&)>, set_value_t,
                    borrowed_arguments>);
-    STATIC_REQUIRE_FALSE(detail::all_selected_completion_signatures_satisfy_v<
+    STATIC_REQUIRE_FALSE(support::all_selected_completion_signatures_satisfy_v<
                          completion_signatures<set_value_t(const long&, int&)>, set_value_t,
                          borrowed_arguments>);
 }

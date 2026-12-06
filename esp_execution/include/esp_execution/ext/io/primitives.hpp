@@ -9,6 +9,8 @@
 
 #include "esp_execution/just.hpp"
 #include "esp_execution/let_value.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
 
 namespace esp::execution::ext::io {
 namespace detail {
@@ -32,9 +34,10 @@ inline constexpr bool byte_count_completion<set_value_t(std::optional<Error>, st
 template <class Source, class Env>
 concept byte_count_sender_in =
     sender_in<Source, Env> &&
-    execution::detail::all_completion_signatures_satisfy_v<
+    execution::support::all_completion_signatures_satisfy_v<
         completion_signatures_of_t<Source, Env>, []<class Signature> {
-            return !execution::detail::completion_signature_matches_tag_v<Signature, set_value_t> ||
+            return !execution::support::completion_signature_matches_tag_v<Signature,
+                                                                           set_value_t> ||
                    byte_count_completion<Signature>;
         }>;
 
@@ -57,7 +60,7 @@ struct async_read_some_t {
     }
 
     auto operator()(detail::member_readable auto& object) const {
-        return execution::detail::sender_adaptor_binding{
+        return execution::support::sender_adaptor_binding{
             [&object](auto source) { return async_read_some_t{}(std::move(source), object); }};
     }
 };
@@ -78,7 +81,7 @@ struct async_write_some_t {
     }
 
     auto operator()(detail::member_writable auto& object) const {
-        return execution::detail::sender_adaptor_binding{
+        return execution::support::sender_adaptor_binding{
             [&object](auto source) { return async_write_some_t{}(std::move(source), object); }};
     }
 };

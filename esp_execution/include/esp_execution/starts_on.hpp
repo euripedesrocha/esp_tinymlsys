@@ -7,10 +7,10 @@
 
 #include "esp_execution/completion.hpp"
 #include "esp_execution/connect.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
-#include "esp_execution/detail/operation_state_storage.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/scheduler.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/operation_state_storage.hpp"
 
 namespace esp::execution {
 namespace detail {
@@ -64,7 +64,7 @@ template <class Source, class Scheduler> class starts_on_sender {
         using child_type = decltype(execution::connect(std::declval<Source>(), child_receiver{}));
         static constexpr bool child_connect_nothrow =
             noexcept(execution::connect(std::declval<Source>(), child_receiver{}));
-        operation_state_storage<child_type> child_;
+        support::operation_state_storage<child_type> child_;
         void start_child() noexcept {
             auto connect_child = [this]() noexcept(child_connect_nothrow) {
                 return execution::connect(std::move(source_), child_receiver{this});
@@ -118,9 +118,9 @@ template <class Source, class Scheduler> class starts_on_sender {
 public:
     using sender_concept = sender_tag;
     template <class Env>
-    using completion_signatures = execution::detail::completion_signatures_cat_t<
+    using completion_signatures = support::completion_signatures_cat_t<
         execution::completion_signatures_of_t<Source, scheduled_env<Env, Scheduler>>,
-        execution::detail::remove_completion_signatures_for_t<
+        support::remove_completion_signatures_for_t<
             execution::completion_signatures_of_t<schedule_result_t<Scheduler>, Env>, set_value_t>,
         execution::completion_signatures<set_error_t(std::exception_ptr)>>;
     starts_on_sender(Scheduler scheduler,

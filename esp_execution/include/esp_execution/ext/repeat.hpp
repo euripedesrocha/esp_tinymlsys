@@ -17,12 +17,16 @@
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
 #include "esp_execution/connect.hpp"
-#include "esp_execution/detail/completion_scheduler.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
-#include "esp_execution/detail/operation_state_storage.hpp"
 #include "esp_execution/environment.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/sender_adaptor.hpp"
+#include "esp_execution/support/completion_scheduler.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/connect.hpp"
+#include "esp_execution/support/meta.hpp"
+#include "esp_execution/support/operation_state_storage.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
+#include "esp_execution/value_types.hpp"
 
 namespace esp::execution::ext {
 namespace detail::repeat {
@@ -62,25 +66,17 @@ private:
 };
 
 template <class Sender, class Environment = empty_env>
-concept lvalue_connectable = requires(std::remove_cvref_t<Sender>& sender) {
-    execution::connect(sender_reference{sender},
-                       execution::detail::connect_probe_receiver<Environment>{});
-};
+concept lvalue_connectable =
+    sender<Sender> &&
+    execution::support::connectable_in<sender_reference<std::remove_cvref_t<Sender>>, Environment>;
 
 template <class Sender, class Environment>
-inline constexpr bool nothrow_lvalue_connect = requires(Sender& source) {
-    {
-        execution::connect(sender_reference{source},
-                           execution::detail::connect_probe_receiver<Environment>{})
-    } noexcept;
-};
-
-template <class Sender, class Environment>
-using iteration_signatures = execution::detail::completion_signatures_cat_t<
+using iteration_signatures = execution::support::completion_signatures_cat_t<
     completion_signatures_of_t<Sender, Environment>,
-    std::conditional_t<nothrow_lvalue_connect<Sender, Environment>,
-                       execution::completion_signatures<>,
-                       execution::completion_signatures<set_error_t(std::exception_ptr)>>>;
+    std::conditional_t<
+        execution::support::nothrow_connectable_in<sender_reference<Sender>, Environment>,
+        execution::completion_signatures<>,
+        execution::completion_signatures<set_error_t(std::exception_ptr)>>>;
 
 template <class Error>
 concept storable_error =
@@ -89,15 +85,15 @@ concept storable_error =
 
 template <class Sender, class Environment = empty_env>
 concept compatible = sender_in<Sender, Environment> && lvalue_connectable<Sender, Environment> &&
-                     execution::detail::all_selected_completion_signatures_satisfy_v<
+                     execution::support::all_selected_completion_signatures_satisfy_v<
                          completion_signatures_of_t<Sender, Environment>, set_error_t,
                          []<class Error> { return storable_error<Error>; }> &&
-                     execution::detail::count_completion_signatures_v<
+                     execution::support::count_completion_signatures_v<
                          completion_signatures_of_t<Sender, Environment>, set_value_t> != 0;
 
 template <class Control>
 concept repetition_control =
-    execution::detail::movable_value<Control> && requires(const Control& control) {
+    execution::support::movable_value<Control> && requires(const Control& control) {
         typename std::bool_constant<Control::can_complete>;
         { control.complete_before_start() } noexcept -> std::same_as<bool>;
     };
@@ -105,7 +101,7 @@ concept repetition_control =
 template <class Control, class Sender, class Environment = empty_env>
 concept control_for =
     sender_in<Sender, Environment> && repetition_control<Control> &&
-    execution::detail::all_selected_completion_signatures_satisfy_v<
+    execution::support::all_selected_completion_signatures_satisfy_v<
         completion_signatures_of_t<Sender, Environment>, set_value_t, []<class... Arguments> {
             return requires(Control& control) {
                 {
@@ -156,8 +152,8 @@ public:
 };
 
 template <class Receiver, class... Signatures>
-    requires(execution::detail::count_completion_signatures_v<completion_signatures<Signatures...>,
-                                                              set_error_t> != 0)
+    requires(execution::support::count_completion_signatures_v<completion_signatures<Signatures...>,
+                                                               set_error_t> != 0)
 class pending_error<Receiver, completion_signatures<Signatures...>> {
     static constexpr std::size_t storage_size = std::max({error_storage_size_v<Signatures>...});
     static constexpr std::size_t storage_alignment =
@@ -239,7 +235,7 @@ private:
     std::size_t remaining_;
 };
 
-template <execution::detail::movable_value Predicate> class predicate_control {
+template <execution::support::movable_value Predicate> class predicate_control {
 public:
     static constexpr bool can_complete = true;
 
@@ -259,17 +255,19 @@ private:
     Predicate predicate_;
 };
 
+template <class...> using no_value_signatures = execution::completion_signatures<>;
+
 template <execution::sender Sender, repetition_control Control> class sender {
 public:
     using sender_concept = sender_tag;
 
     template <class Environment>
         requires repeat_compatible<Sender, Control, Environment>
-    using completion_signatures = execution::detail::completion_signatures_cat_t<
+    using completion_signatures = execution::transform_completion_signatures<
+        iteration_signatures<Sender, Environment>,
         std::conditional_t<Control::can_complete, execution::completion_signatures<set_value_t()>,
                            execution::completion_signatures<>>,
-        execution::detail::remove_completion_signatures_for_t<
-            iteration_signatures<Sender, Environment>, set_value_t>>;
+        no_value_signatures>;
 
     constexpr sender(Sender source,
                      Control control) noexcept(std::is_nothrow_move_constructible_v<Sender> &&
@@ -279,8 +277,8 @@ public:
     constexpr decltype(auto) get_env() const noexcept(noexcept(execution::get_env(source_))) {
         // Control may finish before starting a child, and the processing loop
         // may deliver a terminal completion on a different execution agent.
-        return execution::detail::hide_completion_scheduler_attributes<set_value_t, set_error_t,
-                                                                       set_stopped_t>(source_);
+        return execution::support::hide_completion_scheduler_attributes<set_value_t, set_error_t,
+                                                                        set_stopped_t>(source_);
     }
 
 private:
@@ -431,15 +429,14 @@ private:
                     return;
                 }
             }
-            if constexpr (execution::detail::count_completion_signatures_v<child_signatures,
-                                                                           set_error_t> != 0) {
+            if constexpr (execution::support::count_completion_signatures_v<child_signatures,
+                                                                            set_error_t> != 0) {
                 if ((state & error_completed) != 0) {
                     error_.complete(receiver_);
                     return;
                 }
             }
-            if constexpr (execution::detail::count_completion_signatures_v<child_signatures,
-                                                                           set_stopped_t> != 0) {
+            if constexpr (execution::sends_stopped<Sender, env_of_t<Receiver>>) {
                 if ((state & stopped_completed) != 0) {
                     execution::set_stopped(std::move(receiver_));
                     return;
@@ -448,24 +445,27 @@ private:
             std::unreachable();
         }
 
-        execution::detail::operation_state_storage<child_operation> child_;
+        execution::support::operation_state_storage<child_operation> child_;
         [[no_unique_address]] error_storage error_;
         std::atomic<request_type> requested_{0};
     };
 
 public:
     constexpr auto
-    connect(execution::detail::receiver_for_sender<sender> auto receiver) && noexcept(
-        noexcept(operation<decltype(receiver)>{std::move(source_), std::move(receiver),
-                                               std::move(control_)})) {
+    connect(execution::receiver auto receiver) && noexcept(noexcept(operation<decltype(receiver)>{
+        std::move(source_), std::move(receiver), std::move(control_)}))
+        requires execution::receiver_of<decltype(receiver),
+                                        completion_signatures<env_of_t<decltype(receiver)>>>
+    {
         return operation<decltype(receiver)>{std::move(source_), std::move(receiver),
                                              std::move(control_)};
     }
 
-    constexpr auto
-    connect(execution::detail::receiver_for_sender<sender> auto receiver) const& noexcept(
+    constexpr auto connect(execution::receiver auto receiver) const& noexcept(
         noexcept(operation<decltype(receiver)>{source_, std::move(receiver), control_}))
-        requires std::copy_constructible<Sender> && std::copy_constructible<Control>
+        requires std::copy_constructible<Sender> && std::copy_constructible<Control> &&
+                 execution::receiver_of<decltype(receiver),
+                                        completion_signatures<env_of_t<decltype(receiver)>>>
     {
         return operation<decltype(receiver)>{source_, std::move(receiver), control_};
     }
@@ -491,13 +491,13 @@ struct repeat_t {
     }
 
     constexpr auto operator()() const {
-        return execution::detail::sender_adaptor_binding{std::bind_back(*this)};
+        return execution::support::sender_adaptor_binding{std::bind_back(*this)};
     }
 };
 
 struct repeat_until_t {
     constexpr auto operator()(sender auto&& source,
-                              execution::detail::movable_value auto&& predicate) const
+                              execution::support::movable_value auto&& predicate) const
         -> detail::repeat::sender<
             std::decay_t<decltype(source)>,
             detail::repeat::predicate_control<std::decay_t<decltype(predicate)>>> {
@@ -506,8 +506,8 @@ struct repeat_until_t {
             detail::repeat::predicate_control{std::forward<decltype(predicate)>(predicate)});
     }
 
-    constexpr auto operator()(execution::detail::movable_value auto&& predicate) const {
-        return execution::detail::sender_adaptor_binding{
+    constexpr auto operator()(execution::support::movable_value auto&& predicate) const {
+        return execution::support::sender_adaptor_binding{
             std::bind_back(*this, std::forward<decltype(predicate)>(predicate))};
     }
 };
@@ -520,7 +520,7 @@ struct repeat_n_t {
     }
 
     constexpr auto operator()(std::size_t count) const {
-        return execution::detail::sender_adaptor_binding{std::bind_back(*this, count)};
+        return execution::support::sender_adaptor_binding{std::bind_back(*this, count)};
     }
 };
 

@@ -6,8 +6,11 @@
 #include <system_error>
 #include <type_traits>
 
-#include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/ext/io/primitives.hpp"
+#include "esp_execution/ext/repeat.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/operation_state_storage.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
 
 namespace esp::execution::ext::io {
 
@@ -37,7 +40,7 @@ template <class Error> struct exact_completion<set_error_t(Error)> {
 template <class Source, class Env>
 concept exact_compatible =
     byte_count_sender_in<Source, Env> &&
-    execution::detail::all_selected_completion_signatures_satisfy_v<
+    execution::support::all_selected_completion_signatures_satisfy_v<
         completion_signatures_of_t<Source, Env>, set_error_t, []<class Error> {
             return std::constructible_from<std::decay_t<Error>, Error> &&
                    std::is_nothrow_move_constructible_v<std::decay_t<Error>>;
@@ -50,8 +53,8 @@ template <class IO, class Buffer> class exact_sender {
     using primitive_type = decltype(primitive{}(std::declval<IO&>(), std::declval<Buffer>()));
     template <class Env>
         requires exact_compatible<primitive_type, Env>
-    using signatures = execution::detail::completion_signatures_cat_t<
-        execution::detail::map_completion_signatures_t<
+    using signatures = execution::support::completion_signatures_cat_t<
+        execution::support::map_completion_signatures_t<
             completion_signatures_of_t<primitive_type, Env>,
             []<class Tag, class... Arguments> {
                 return std::type_identity<typename exact_completion<Tag(Arguments...)>::type>{};
@@ -137,7 +140,7 @@ template <class IO, class Buffer> class exact_sender {
                     noexcept(primitive{}(std::declval<IO&>(), std::declval<Buffer>())) &&
                     noexcept(
                         execution::connect(std::declval<primitive_type>(), primitive_receiver{}));
-                execution::detail::operation_state_storage<child_type> child_;
+                execution::support::operation_state_storage<child_type> child_;
 
             public:
                 using operation_state_concept = operation_state_tag;
@@ -193,7 +196,7 @@ template <class IO, class Buffer> class exact_sender {
             std::is_nothrow_move_constructible_v<step> &&
             std::is_nothrow_move_constructible_v<finished> &&
             noexcept(execution::connect(std::declval<repeated_type>(), terminal_receiver{}));
-        execution::detail::operation_state_storage<child_type> child_;
+        execution::support::operation_state_storage<child_type> child_;
 
     public:
         using operation_state_concept = operation_state_tag;
@@ -234,8 +237,11 @@ public:
     Buffer buffer;
     template <class Env> using completion_signatures = signatures<Env>;
     auto get_env() const noexcept { return empty_env{}; }
-    auto connect(execution::detail::receiver_for_sender<exact_sender> auto receiver) const
-        noexcept(noexcept(operation<decltype(receiver)>{*object, buffer, std::move(receiver)})) {
+    auto connect(execution::receiver auto receiver) const
+        noexcept(noexcept(operation<decltype(receiver)>{*object, buffer, std::move(receiver)}))
+        requires execution::receiver_of<decltype(receiver),
+                                        completion_signatures<env_of_t<decltype(receiver)>>>
+    {
         return operation<decltype(receiver)>{*object, buffer, std::move(receiver)};
     }
 };
@@ -256,7 +262,7 @@ struct async_read_t {
     }
 
     auto operator()(detail::member_readable auto& object) const {
-        return execution::detail::sender_adaptor_binding{
+        return execution::support::sender_adaptor_binding{
             [&object](auto source) { return async_read_t{}(std::move(source), object); }};
     }
 };
@@ -276,7 +282,7 @@ struct async_write_t {
     }
 
     auto operator()(detail::member_writable auto& object) const {
-        return execution::detail::sender_adaptor_binding{
+        return execution::support::sender_adaptor_binding{
             [&object](auto source) { return async_write_t{}(std::move(source), object); }};
     }
 };
@@ -314,7 +320,7 @@ struct async_query_t {
     }
 
     auto operator()(detail::query_endpoint auto& object) const {
-        return execution::detail::sender_adaptor_binding{
+        return execution::support::sender_adaptor_binding{
             [&object](auto source) { return async_query_t{}(std::move(source), object); }};
     }
 };

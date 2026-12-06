@@ -53,17 +53,19 @@ template <class Signatures, class Complete> struct inline_sender {
         operation(const operation&) = delete;
         operation(operation&&) = delete;
         ~operation() {
-            if (lifetime)
+            if (lifetime) {
                 ++lifetime->destructions;
+            }
         }
         void start() & noexcept {
-            if (lifetime)
+            if (lifetime) {
                 ++lifetime->starts;
+            }
             complete(std::move(receiver));
         }
     };
 
-    auto connect(execution::detail::receiver_for_sender<inline_sender> auto&& receiver) const {
+    auto connect(execution::receiver_of<Signatures> auto&& receiver) const {
         return operation<std::decay_t<decltype(receiver)>>{
             std::forward<decltype(receiver)>(receiver), complete, lifetime};
     }
@@ -175,8 +177,9 @@ TEST_CASE("FreeRTOS wait accepts task completion without releasing its operation
             wait_for_completion(state.pending.ready);
             wait_until_blocked(state.pending.waiter);
             state.was_alive = !state.pending.destroyed.load();
-            if (state.was_alive)
+            if (state.was_alive) {
                 state.pending.complete(state.pending.operation);
+            }
             vTaskSuspend(nullptr);
         },
         "wait_producer", 4096, &state, tskIDLE_PRIORITY + 2, &producer);
@@ -186,8 +189,9 @@ TEST_CASE("FreeRTOS wait accepts task completion without releasing its operation
     REQUIRE(was_alive);
     REQUIRE(pending.destroyed.load());
     REQUIRE(result.has_value() == !pending.stop);
-    if (result)
+    if (result) {
         REQUIRE(std::get<0>(*result) == 42);
+    }
 }
 
 #if INCLUDE_xTaskAbortDelay
@@ -211,8 +215,9 @@ TEST_CASE("FreeRTOS wait retries an aborted semaphore acquisition", "[freertos][
             vTaskDelay(TickType_t{2});
             wait_until_blocked(state.pending.waiter);
             state.stayed_alive = !state.pending.destroyed.load();
-            if (state.stayed_alive)
+            if (state.stayed_alive) {
                 state.pending.complete(state.pending.operation);
+            }
             vTaskSuspend(nullptr);
         },
         "wait_abort", 4096, &state, tskIDLE_PRIORITY + 2, &producer);

@@ -10,13 +10,15 @@
 
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/meta.hpp"
 
 namespace esp::execution {
 
 namespace detail {
 
-template <class Completion, movable_value... Values>
-    requires is_completion_signature<Completion(Values...)>
+template <class Completion, support::movable_value... Values>
+    requires support::is_completion_signature<Completion(Values...)>
 class just_sender {
     template <class Receiver> class operation {
     public:
@@ -82,14 +84,14 @@ private:
 } // namespace detail
 
 struct just_t {
-    constexpr auto operator()(detail::movable_value auto&&... values) const {
+    constexpr auto operator()(support::movable_value auto&&... values) const {
         return detail::just_sender<set_value_t, std::decay_t<decltype(values)>...>{
             std::forward<decltype(values)>(values)...};
     }
 };
 
 struct just_error_t {
-    constexpr auto operator()(detail::movable_value auto&& error) const {
+    constexpr auto operator()(support::movable_value auto&& error) const {
         return detail::just_sender<set_error_t, std::decay_t<decltype(error)>>{
             std::forward<decltype(error)>(error)};
     }

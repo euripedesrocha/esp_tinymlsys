@@ -12,11 +12,13 @@
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
 #include "esp_execution/connect.hpp"
-#include "esp_execution/detail/completion_scheduler.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
 #include "esp_execution/environment.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/sender_adaptor.hpp"
+#include "esp_execution/support/completion_scheduler.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/meta.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
 
 namespace esp::execution::detail {
 
@@ -35,7 +37,7 @@ using continuation_result_signature_t =
 template <class Sender, class SelectedTag, class Callable, class Env = empty_env>
 concept continuation_for =
     sender_in<Sender, Env> &&
-    all_selected_completion_signatures_satisfy_v<
+    support::all_selected_completion_signatures_satisfy_v<
         completion_signatures_of_t<Sender, Env>, SelectedTag,
         []<class... Arguments> { return std::is_invocable_v<Callable&&, Arguments...>; }>;
 
@@ -69,7 +71,7 @@ public:
 
     constexpr continuation_operation(
         execution::sender auto&& source, execution::receiver auto&& receiver,
-        movable_value auto&&
+        support::movable_value auto&&
             callable) noexcept(std::is_nothrow_constructible_v<Receiver, decltype(receiver)> &&
                                std::is_nothrow_constructible_v<Callable, decltype(callable)> &&
                                noexcept(execution::connect(std::forward<decltype(source)>(source),
@@ -122,14 +124,14 @@ private:
     }
 };
 
-template <class SelectedTag, execution::sender Sender, movable_value Callable>
+template <class SelectedTag, execution::sender Sender, support::movable_value Callable>
 class continuation_sender {
 public:
     using sender_concept = sender_tag;
 
     template <class Env>
         requires continuation_for<Sender, SelectedTag, Callable, Env>
-    using completion_signatures = map_completion_signatures_t<
+    using completion_signatures = support::map_completion_signatures_t<
         completion_signatures_of_t<Sender, Env>, []<class Tag, class... Arguments> {
             if constexpr (std::same_as<Tag, SelectedTag>) {
                 using result =
@@ -138,7 +140,7 @@ public:
                     std::is_nothrow_invocable_v<Callable&&, Arguments...>,
                     execution::completion_signatures<>,
                     execution::completion_signatures<set_error_t(std::exception_ptr)>>;
-                return std::type_identity<completion_signatures_cat_t<
+                return std::type_identity<support::completion_signatures_cat_t<
                     execution::completion_signatures<result>, errors>>{};
             } else {
                 return std::type_identity<execution::completion_signatures<Tag(Arguments...)>>{};
@@ -153,7 +155,7 @@ public:
             return execution::get_env(sender_);
         } else {
             // Recovering a terminal channel can produce a value on another resource.
-            return hide_completion_scheduler_attributes<set_value_t, SelectedTag>(sender_);
+            return support::hide_completion_scheduler_attributes<set_value_t, SelectedTag>(sender_);
         }
     }
 
@@ -185,14 +187,14 @@ private:
 };
 
 template <class SelectedTag> struct continuation_adaptor {
-    constexpr auto operator()(sender auto&& source, movable_value auto&& callable) const
+    constexpr auto operator()(sender auto&& source, support::movable_value auto&& callable) const
         -> continuation_sender<SelectedTag, std::decay_t<decltype(source)>,
                                std::decay_t<decltype(callable)>> {
         return {std::forward<decltype(source)>(source), std::forward<decltype(callable)>(callable)};
     }
 
-    constexpr auto operator()(movable_value auto&& callable) const {
-        return sender_adaptor_binding{
+    constexpr auto operator()(support::movable_value auto&& callable) const {
+        return support::sender_adaptor_binding{
             std::bind_back(*this, std::forward<decltype(callable)>(callable))};
     }
 };

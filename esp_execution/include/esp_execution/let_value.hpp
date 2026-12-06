@@ -13,13 +13,16 @@
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
 #include "esp_execution/connect.hpp"
-#include "esp_execution/detail/completion_scheduler.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
-#include "esp_execution/detail/completion_storage.hpp"
-#include "esp_execution/detail/operation_state_storage.hpp"
 #include "esp_execution/environment.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/sender_adaptor.hpp"
+#include "esp_execution/support/completion_scheduler.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/completion_storage.hpp"
+#include "esp_execution/support/connect.hpp"
+#include "esp_execution/support/meta.hpp"
+#include "esp_execution/support/operation_state_storage.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
 
 namespace esp::execution {
 namespace detail::let_value {
@@ -27,7 +30,7 @@ namespace detail::let_value {
 template <class Sender, class Callable, class Env = empty_env>
 concept let_value_compatible =
     sender_in<Sender, Env> &&
-    all_selected_completion_signatures_satisfy_v<
+    support::all_selected_completion_signatures_satisfy_v<
         completion_signatures_of_t<Sender, Env>, set_value_t, []<class... Values> {
             return (std::constructible_from<std::decay_t<Values>, Values> && ...) &&
                 requires(Callable && callable, std::decay_t<Values> & ... values)
@@ -47,17 +50,26 @@ inline constexpr bool binding_nothrow =
         } noexcept;
     };
 
-template <execution::sender Sender, movable_value Callable> class sender {
-    template <class Receiver> class operation {
+template <execution::sender Sender, support::movable_value Callable> class sender {
+    template <class Receiver> struct operation_storage {
         Receiver receiver_;
         Callable callable_;
+
+        operation_storage(Receiver receiver, Callable callable) noexcept(
+            std::is_nothrow_move_constructible_v<Receiver> &&
+            std::is_nothrow_move_constructible_v<Callable>)
+            : receiver_(std::move(receiver)), callable_(std::move(callable)) {}
+    };
+
+    template <class Receiver> class operation : private operation_storage<Receiver> {
+        using base = operation_storage<Receiver>;
 
         class child_receiver {
         public:
             using receiver_concept = receiver_tag;
             operation* parent;
 
-            decltype(auto) get_env() const noexcept {
+            auto get_env() const noexcept -> env_of_t<Receiver> {
                 return execution::get_env(parent->receiver_);
             }
             void set_value(auto&&... values) && noexcept {
@@ -71,10 +83,17 @@ template <execution::sender Sender, movable_value Callable> class sender {
             void set_stopped() && noexcept { execution::set_stopped(std::move(parent->receiver_)); }
         };
 
+        template <class... Values> struct branch_values {
+            std::tuple<Values...> values;
+
+            explicit branch_values(auto&&... incoming)
+                : values(std::forward<decltype(incoming)>(incoming)...) {}
+        };
+
         template <class Values> struct branch;
 
-        template <class... Values> struct branch<std::tuple<Values...>> {
-            std::tuple<Values...> values;
+        template <class... Values> struct branch<std::tuple<Values...>> : branch_values<Values...> {
+            using values_base = branch_values<Values...>;
             using child_sender = std::invoke_result_t<Callable&&, Values&...>;
             using child_operation = decltype(execution::connect(std::declval<child_sender>(),
                                                                 std::declval<child_receiver>()));
@@ -82,11 +101,10 @@ template <execution::sender Sender, movable_value Callable> class sender {
                 std::is_nothrow_invocable_v<Callable&&, Values&...> &&
                 noexcept(execution::connect(std::declval<child_sender>(),
                                             std::declval<child_receiver>()));
-            // Destroy the child before the values it may borrow.
-            operation_state_storage<child_operation> child;
+            support::operation_state_storage<child_operation> child;
 
             explicit branch(auto&&... incoming)
-                : values(std::forward<decltype(incoming)>(incoming)...) {}
+                : values_base(std::forward<decltype(incoming)>(incoming)...) {}
 
             void start(operation& parent) noexcept(start_nothrow) {
                 auto& child_state = child.emplace_from([&]() noexcept(start_nothrow) {
@@ -96,7 +114,7 @@ template <execution::sender Sender, movable_value Callable> class sender {
                                 std::invoke(std::move(parent.callable_), stored...),
                                 child_receiver{&parent});
                         },
-                        values);
+                        this->values);
                 });
                 execution::start(child_state);
                 // Completion may have destroyed parent and this branch.
@@ -108,7 +126,7 @@ template <execution::sender Sender, movable_value Callable> class sender {
             using receiver_concept = receiver_tag;
             operation* parent;
 
-            decltype(auto) get_env() const noexcept {
+            auto get_env() const noexcept -> env_of_t<Receiver> {
                 return execution::get_env(parent->receiver_);
             }
             void set_value(auto&&... values) && noexcept {
@@ -143,15 +161,15 @@ template <execution::sender Sender, movable_value Callable> class sender {
         upstream_operation upstream_;
         // Branches die before upstream, so both input and source state remain
         // alive for any child-operation destructor.
-        completion_storage_t<completion_signatures_of_t<Sender, env_of_t<Receiver>>,
-                             []<class Tag, class... Values> {
-                                 if constexpr (std::same_as<Tag, set_value_t>) {
-                                     return std::type_identity<
-                                         branch<std::tuple<std::decay_t<Values>...>>>{};
-                                 } else {
-                                     return std::type_identity<std::monostate>{};
-                                 }
-                             }>
+        support::completion_storage_t<completion_signatures_of_t<Sender, env_of_t<Receiver>>,
+                                      []<class Tag, class... Values> {
+                                          if constexpr (std::same_as<Tag, set_value_t>) {
+                                              return std::type_identity<
+                                                  branch<std::tuple<std::decay_t<Values>...>>>{};
+                                          } else {
+                                              return std::type_identity<std::monostate>{};
+                                          }
+                                      }>
             branches_;
 
     public:
@@ -162,7 +180,7 @@ template <execution::sender Sender, movable_value Callable> class sender {
                                               std::is_nothrow_move_constructible_v<Callable> &&
                                               noexcept(execution::connect(std::declval<Sender>(),
                                                                           upstream_receiver{})))
-            : receiver_(std::move(receiver)), callable_(std::move(callable)),
+            : base(std::move(receiver), std::move(callable)),
               upstream_(execution::connect(std::move(source), upstream_receiver{this})) {}
 
         operation(const operation&) = delete ("the operation owns its receiver and child state");
@@ -180,15 +198,15 @@ public:
 
     template <class Env>
         requires let_value_compatible<Sender, Callable, Env>
-    using completion_signatures = map_completion_signatures_t<
+    using completion_signatures = support::map_completion_signatures_t<
         completion_signatures_of_t<Sender, Env>, []<class Tag, class... Values> {
             if constexpr (std::same_as<Tag, set_value_t>) {
                 using child_sender = std::invoke_result_t<Callable&&, std::decay_t<Values>&...>;
                 using errors = std::conditional_t<
-                    binding_nothrow<Callable, connect_probe_receiver<Env>, Values...>,
+                    binding_nothrow<Callable, support::connect_probe_receiver<Env>, Values...>,
                     execution::completion_signatures<>,
                     execution::completion_signatures<set_error_t(std::exception_ptr)>>;
-                return std::type_identity<completion_signatures_cat_t<
+                return std::type_identity<support::completion_signatures_cat_t<
                     completion_signatures_of_t<child_sender, Env>, errors>>{};
             } else {
                 return std::type_identity<execution::completion_signatures<Tag(Values...)>>{};
@@ -202,8 +220,8 @@ public:
         // The sender returned by the callable may deliver a value, error, or
         // stopped completion on a different execution resource. The source's
         // completion schedulers therefore cannot describe this sender's outcomes.
-        return hide_completion_scheduler_attributes<set_value_t, set_error_t, set_stopped_t>(
-            source_);
+        return support::hide_completion_scheduler_attributes<set_value_t, set_error_t,
+                                                             set_stopped_t>(source_);
     }
 
     auto connect(receiver_for_sender<sender> auto receiver) && noexcept(
@@ -236,14 +254,14 @@ private:
  * invoking the callable, or connecting its sender become exception_ptr errors.
  */
 struct let_value_t {
-    auto operator()(sender auto&& source, detail::movable_value auto&& callable) const
+    auto operator()(sender auto&& source, support::movable_value auto&& callable) const
         -> detail::let_value::sender<std::decay_t<decltype(source)>,
                                      std::decay_t<decltype(callable)>> {
         return {std::forward<decltype(source)>(source), std::forward<decltype(callable)>(callable)};
     }
 
-    constexpr auto operator()(detail::movable_value auto&& callable) const {
-        return detail::sender_adaptor_binding{
+    constexpr auto operator()(support::movable_value auto&& callable) const {
+        return support::sender_adaptor_binding{
             std::bind_back(*this, std::forward<decltype(callable)>(callable))};
     }
 };

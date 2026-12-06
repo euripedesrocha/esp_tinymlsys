@@ -7,8 +7,9 @@
 #include <type_traits>
 #include <utility>
 
-#include "esp_execution/detail/completion_signatures.hpp"
+#include "esp_execution/completion_signatures.hpp"
 #include "esp_execution/environment.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
 
 namespace esp::execution {
 
@@ -20,11 +21,6 @@ struct scheduler_tag {};
 template <class CompletionTag> struct get_completion_scheduler_t;
 
 namespace detail {
-
-template <class Type>
-concept movable_value = std::move_constructible<std::decay_t<Type>> &&
-                        std::constructible_from<std::decay_t<Type>, Type> &&
-                        (!std::is_array_v<std::remove_reference_t<Type>>);
 
 template <class CompletionTag>
 concept completion_tag =
@@ -63,7 +59,7 @@ using completion_signatures_of_t =
 template <class Sender, class Env = empty_env>
 concept sender_in = sender<Sender> && requires {
     typename completion_signatures_of_t<Sender, Env>;
-    requires detail::is_completion_signatures<completion_signatures_of_t<Sender, Env>>;
+    requires support::is_completion_signatures<completion_signatures_of_t<Sender, Env>>;
 };
 
 namespace detail {
@@ -105,16 +101,29 @@ inline constexpr bool accepts_completion_v<Receiver, set_stopped_t()> =
 
 template <class Receiver, class Signatures>
 concept receiver_for =
-    receiver<Receiver> && all_completion_signatures_satisfy_v<Signatures, []<class Signature> {
+    receiver<Receiver> &&
+    support::all_completion_signatures_satisfy_v<Signatures, []<class Signature> {
         return accepts_completion_v<Receiver, Signature>;
     }>;
+
+} // namespace detail
+
+// P2300R10 [exec.recv.concepts]: Receiver accepts every signature in Completions.
+template <class Receiver, class Completions>
+concept receiver_of =
+    receiver<Receiver> &&
+    support::all_completion_signatures_satisfy_v<Completions, []<class Signature> {
+        return detail::accepts_completion_v<std::remove_cvref_t<Receiver>, Signature>;
+    }>;
+
+namespace detail {
 
 // connect owns its receiver: copy or move the argument into storage, then
 // deliver completions to that stored receiver as an rvalue.
 template <class Receiver, class Sender>
 concept receiver_for_sender =
     std::constructible_from<std::decay_t<Receiver>, Receiver> &&
-    receiver_for<std::decay_t<Receiver>, completion_signatures_of_t<Sender, env_of_t<Receiver>>>;
+    receiver_of<Receiver, completion_signatures_of_t<Sender, env_of_t<Receiver>>>;
 
 template <class Scheduler>
 concept member_schedule_invocable = requires(Scheduler&& scheduler) {

@@ -10,35 +10,23 @@
 #include <variant>
 
 #include "esp_execution/completion.hpp"
-#include "esp_execution/connect.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
-#include "esp_execution/detail/completion_storage.hpp"
 #include "esp_execution/concepts.hpp"
+#include "esp_execution/connect.hpp"
 #include "esp_execution/environment.hpp"
 #include "esp_execution/operation_state.hpp"
 #include "esp_execution/scheduler.hpp"
 #include "esp_execution/sender_adaptor.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/completion_storage.hpp"
+#include "esp_execution/support/sender_adaptor.hpp"
 
 namespace esp::execution {
 namespace detail::continues_on {
 
-template <class... Arguments>
-concept storable_completion_arguments =
-    ((std::is_nothrow_constructible_v<std::decay_t<Arguments>, Arguments> &&
-      std::is_nothrow_move_constructible_v<std::decay_t<Arguments>>) &&
-     ...);
-
-inline constexpr auto store_completion = []<class Tag, class... Arguments>
-    requires storable_completion_arguments<Arguments...>
-{ return std::type_identity<std::tuple<Tag, std::decay_t<Arguments>...>>{}; };
-
 template <class Sender, class Scheduler, class Env = empty_env>
 concept compatible = sender_in<Sender, Env> && scheduler<Scheduler> &&
                      sender_in<schedule_result_t<Scheduler>, Env> &&
-                     all_completion_signatures_satisfy_v<
-                         completion_signatures_of_t<Sender, Env>, []<class Signature> {
-                             return completion_signature_transformable<Signature, store_completion>;
-                         }>;
+                     support::storable_completions<completion_signatures_of_t<Sender, Env>>;
 
 // The sender's class constraint has already validated empty_env.
 template <class Env, class Sender, class Scheduler>
@@ -49,8 +37,8 @@ template <class Sender, class Scheduler>
 class sender {
     template <class Receiver> class operation {
         Receiver receiver_;
-        completion_storage_t<completion_signatures_of_t<Sender, env_of_t<Receiver>>,
-                             store_completion>
+        support::completion_storage_t<completion_signatures_of_t<Sender, env_of_t<Receiver>>,
+                                      support::store_completion>
             result_;
 
         class scheduled_receiver {
@@ -148,13 +136,9 @@ public:
     };
 
     template <compatible_environment<Sender, Scheduler> Env>
-    using completion_signatures = completion_signatures_cat_t<
-        map_completion_signatures_t<completion_signatures_of_t<Sender, Env>,
-                                    []<class Tag, class... Arguments> {
-                                        return std::type_identity<execution::completion_signatures<
-                                            Tag(std::decay_t<Arguments>...)>>{};
-                                    }>,
-        remove_completion_signatures_for_t<
+    using completion_signatures = support::completion_signatures_cat_t<
+        support::decayed_completion_signatures_t<completion_signatures_of_t<Sender, Env>>,
+        support::remove_completion_signatures_for_t<
             completion_signatures_of_t<schedule_result_t<Scheduler>, Env>, set_value_t>>;
 
     sender(Sender source, Scheduler scheduler)
@@ -186,7 +170,7 @@ struct continues_on_t {
     }
 
     auto operator()(scheduler auto scheduler) const {
-        return detail::sender_adaptor_binding{std::bind_back(*this, std::move(scheduler))};
+        return support::sender_adaptor_binding{std::bind_back(*this, std::move(scheduler))};
     }
 };
 

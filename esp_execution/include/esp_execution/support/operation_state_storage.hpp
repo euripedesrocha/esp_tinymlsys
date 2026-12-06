@@ -13,7 +13,7 @@
 
 #include "esp_execution/concepts.hpp"
 
-namespace esp::execution::detail {
+namespace esp::execution::support {
 
 template <operation_state Operation> class operation_state_storage {
 public:
@@ -49,4 +49,4 @@ private:
     bool engaged_ = false;
 };
 
-} // namespace esp::execution::detail
+} // namespace esp::execution::support

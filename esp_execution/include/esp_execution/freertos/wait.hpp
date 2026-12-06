@@ -11,36 +11,38 @@
 #include "esp_execution/completion.hpp"
 #include "esp_execution/concepts.hpp"
 #include "esp_execution/connect.hpp"
-#include "esp_execution/detail/completion_signatures.hpp"
-#include "esp_freertos_cpp/semaphore.hpp"
 #include "esp_execution/operation_state.hpp"
+#include "esp_execution/support/completion_signatures.hpp"
+#include "esp_execution/support/meta.hpp"
 #include "esp_execution/value_types.hpp"
+#include "esp_freertos_cpp/semaphore.hpp"
 
 namespace esp::execution::freertos {
 namespace detail::wait {
 
 template <class Tuples> struct single_or_empty;
-template <> struct single_or_empty<execution::detail::type_list<>> {
+template <> struct single_or_empty<execution::support::type_list<>> {
     using type = std::tuple<>;
 };
-template <class Tuple> struct single_or_empty<execution::detail::type_list<Tuple>> {
+template <class Tuple> struct single_or_empty<execution::support::type_list<Tuple>> {
     using type = Tuple;
 };
 
 template <class... Tuples>
 using single_or_empty_tuple =
-    typename single_or_empty<execution::detail::unique_types_t<Tuples...>>::type;
+    typename single_or_empty<execution::support::unique_types_t<Tuples...>>::type;
 
 template <class Sender>
 using tuple_for =
-    value_types_of_t<Sender, empty_env, execution::detail::decayed_tuple, single_or_empty_tuple>;
+    value_types_of_t<Sender, empty_env, execution::support::decayed_tuple, single_or_empty_tuple>;
+
+template <class...> struct error_list {};
 
 template <class Sender>
 concept compatible =
     sender_in<Sender, empty_env> &&
-    (execution::detail::count_completion_signatures_v<completion_signatures_of_t<Sender>,
-                                                      set_error_t> == 0) &&
-    execution::detail::all_selected_completion_signatures_satisfy_v<
+    std::same_as<error_types_of_t<Sender, empty_env, error_list>, error_list<>> &&
+    execution::support::all_selected_completion_signatures_satisfy_v<
         completion_signatures_of_t<Sender>, set_value_t,
         []<class... Values> {
             return ((std::is_nothrow_constructible_v<std::decay_t<Values>, Values> &&
@@ -86,8 +88,7 @@ template <class Tuple> struct receiver {
 };
 
 template <class Sender>
-concept waitable = compatible<Sender> &&
-                   execution::detail::member_connectable<Sender, receiver<tuple_for<Sender>>>;
+concept waitable = compatible<Sender> && execution::sender_to<Sender, receiver<tuple_for<Sender>>>;
 
 } // namespace detail::wait
 

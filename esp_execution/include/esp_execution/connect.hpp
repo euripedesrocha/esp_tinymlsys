@@ -11,15 +11,6 @@ namespace esp::execution {
 
 namespace detail {
 
-template <class Env> struct connect_probe_receiver {
-    using receiver_concept = receiver_tag;
-
-    Env get_env() const noexcept { std::unreachable(); }
-    void set_value(auto&&...) && noexcept;
-    void set_error(auto&&) && noexcept;
-    void set_stopped() && noexcept;
-};
-
 template <class Sender, class Receiver>
 concept member_connectable =
     sender<Sender> && receiver<Receiver> && requires(Sender&& sender, Receiver&& receiver) {
@@ -47,5 +38,14 @@ struct connect_t {
 };
 
 inline constexpr connect_t connect{};
+
+// P2300R10 [exec.snd.concepts]: Sender can be connected to Receiver.
+template <class Sender, class Receiver>
+concept sender_to =
+    sender_in<Sender, env_of_t<Receiver>> &&
+    receiver_of<Receiver, completion_signatures_of_t<Sender, env_of_t<Receiver>>> &&
+    requires(Sender&& sender, Receiver&& receiver) {
+        execution::connect(std::forward<Sender>(sender), std::forward<Receiver>(receiver));
+    };
 
 } // namespace esp::execution
