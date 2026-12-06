@@ -9,6 +9,7 @@ set(portable_sources
     "test_starts_on.cpp"
     "test_affine.cpp"
     "test_as_awaitable.cpp"
+    "test_task.cpp"
 )
 set(extension_sources
     "ext/test_callback_sender.cpp"

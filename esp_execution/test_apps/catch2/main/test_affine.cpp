@@ -37,6 +37,16 @@ struct custom_affine_sender {
     }
 };
 
+struct affine_task_env {
+    using start_scheduler_type = test_run_loop::scheduler;
+    using error_types = ex::completion_signatures<ex::set_error_t(int)>;
+};
+
+struct inline_typed_env {
+    using error_types = ex::completion_signatures<ex::set_error_t(int)>;
+};
+
+enum class hop_target { origin, worker, inline_just };
 enum class terminal_mode { value, error, stopped };
 
 constexpr auto env_with_start_scheduler(ex::scheduler auto sched) noexcept {
@@ -204,6 +214,124 @@ TEST_CASE("execution::affine reschedules all completion channels back to origin 
                 wrap(ex::just_error(payload) | ex::continues_on(worker_sched));
             } else {
                 wrap(ex::just_stopped() | ex::continues_on(worker_sched));
+            }
+        });
+}
+
+TEST_CASE("execution::task scheduler affinity holds across arbitrary multi-context hop sequences",
+          "[affine][task][coro][property]") {
+    check_property(
+        "opt-in affine task always resumes on origin while default inline task does not",
+        [](auto& p) {
+            const auto hop_count = p.in_range(std::size_t{0}, std::size_t{12});
+            std::vector<hop_target> hops;
+            hops.reserve(hop_count);
+            for (std::size_t i = 0; i < hop_count; ++i) {
+                hops.push_back(
+                    p.one_of(hop_target::origin, hop_target::worker, hop_target::inline_just));
+            }
+            const auto mode =
+                p.one_of(terminal_mode::value, terminal_mode::error, terminal_mode::stopped);
+            const int payload = p.in_range(-50, 50);
+
+            auto make_hop_task = [&]<class TaskEnv>(auto origin_sched, auto worker_sched,
+                                                    auto on_hop) -> ex::task<int, TaskEnv> {
+                int acc = 0;
+                for (const auto hop : hops) {
+                    if (hop == hop_target::origin) {
+                        acc += co_await (ex::just(1) | ex::continues_on(origin_sched));
+                    } else if (hop == hop_target::worker) {
+                        acc += co_await (ex::just(1) | ex::continues_on(worker_sched));
+                    } else {
+                        acc += co_await ex::just(1);
+                    }
+                    on_hop(hop);
+                }
+                if (mode == terminal_mode::error) {
+                    co_await (ex::just_error(payload) | ex::continues_on(worker_sched));
+                } else if (mode == terminal_mode::stopped) {
+                    co_await (ex::just_stopped() | ex::continues_on(worker_sched));
+                }
+                co_return acc + payload;
+            };
+
+            // Opt-in affine task: every co_await resumes and completes on origin.
+            {
+                int active_context = 0;
+                test_run_loop origin{.id = 1};
+                test_run_loop worker{.id = 2};
+                auto origin_sched = origin.get_scheduler(active_context);
+                auto worker_sched = worker.get_scheduler(active_context);
+                std::vector<int> observed_contexts;
+
+                auto run = connect_capture<int, int>(
+                    ex::starts_on(origin_sched, make_hop_task.template operator()<affine_task_env>(
+                                                    origin_sched, worker_sched,
+                                                    [&](hop_target) {
+                                                        observed_contexts.push_back(active_context);
+                                                    })),
+                    ex::empty_env{}, &active_context);
+                run.start();
+                while (origin.pending() > 0 || worker.pending() > 0) {
+                    if (origin.pending() > 0 && worker.pending() > 0) {
+                        if (p.boolean()) {
+                            origin.drain_one(active_context);
+                        } else {
+                            worker.drain_one(active_context);
+                        }
+                    } else if (origin.pending() > 0) {
+                        origin.drain_one(active_context);
+                    } else {
+                        worker.drain_one(active_context);
+                    }
+                }
+
+                p.assert_that(run.completions() == 1);
+                p.assert_that(run.completion_context() == origin.id);
+                p.assert_that(observed_contexts.size() == hops.size());
+                for (const int ctx : observed_contexts) {
+                    p.assert_that(ctx == origin.id);
+                }
+                if (mode == terminal_mode::value) {
+                    p.assert_that(run.valued());
+                    p.assert_that(run.value() == static_cast<int>(hops.size()) + payload);
+                } else if (mode == terminal_mode::error) {
+                    p.assert_that(run.errored());
+                    p.assert_that(run.error() == payload);
+                } else {
+                    p.assert_that(run.stopped());
+                }
+            }
+
+            // Default inline_scheduler task: never adds hidden origin reschedules.
+            {
+                int active_context = 0;
+                test_run_loop origin{.id = 1};
+                test_run_loop worker{.id = 2};
+                auto origin_sched = origin.get_scheduler(active_context);
+                auto worker_sched = worker.get_scheduler(active_context);
+                int explicit_origin_hops = 0;
+
+                auto run = connect_capture<int, int>(
+                    ex::starts_on(origin_sched, make_hop_task.template operator()<inline_typed_env>(
+                                                    origin_sched, worker_sched,
+                                                    [&](hop_target hop) {
+                                                        if (hop == hop_target::origin) {
+                                                            ++explicit_origin_hops;
+                                                        }
+                                                    })),
+                    ex::empty_env{}, &active_context);
+                run.start();
+                while (origin.pending() > 0 || worker.pending() > 0) {
+                    if (origin.pending() > 0) {
+                        origin.drain_one(active_context);
+                    } else {
+                        worker.drain_one(active_context);
+                    }
+                }
+
+                p.assert_that(run.completions() == 1);
+                p.assert_that(origin.schedule_count == 1 + explicit_origin_hops);
             }
         });
 }
