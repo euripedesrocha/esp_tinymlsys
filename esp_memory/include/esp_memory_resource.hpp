@@ -1,5 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory_resource>
@@ -12,13 +15,13 @@ namespace esp::memory {
 
 namespace detail {
 
-#if defined(MALLOC_CAP_EXEC)
+#ifdef MALLOC_CAP_EXEC
 inline constexpr uint32_t executable_cap = MALLOC_CAP_EXEC;
 #else
 inline constexpr uint32_t executable_cap = 0;
 #endif
 
-#if defined(MALLOC_CAP_SIMD)
+#ifdef MALLOC_CAP_SIMD
 inline constexpr uint32_t simd_cap = MALLOC_CAP_SIMD;
 #else
 inline constexpr uint32_t simd_cap = 0;
@@ -48,31 +51,31 @@ enum class alignment_profile : std::uint8_t {
 };
 
 inline constexpr target current_target =
-#if defined(CONFIG_IDF_TARGET_ESP32)
+#ifdef CONFIG_IDF_TARGET_ESP32
     target::esp32;
-#elif defined(CONFIG_IDF_TARGET_ESP32C2)
+#elifdef CONFIG_IDF_TARGET_ESP32C2
     target::esp32c2;
-#elif defined(CONFIG_IDF_TARGET_ESP32C3)
+#elifdef CONFIG_IDF_TARGET_ESP32C3
     target::esp32c3;
-#elif defined(CONFIG_IDF_TARGET_ESP32C5)
+#elifdef CONFIG_IDF_TARGET_ESP32C5
     target::esp32c5;
-#elif defined(CONFIG_IDF_TARGET_ESP32C6)
+#elifdef CONFIG_IDF_TARGET_ESP32C6
     target::esp32c6;
-#elif defined(CONFIG_IDF_TARGET_ESP32C61)
+#elifdef CONFIG_IDF_TARGET_ESP32C61
     target::esp32c61;
-#elif defined(CONFIG_IDF_TARGET_ESP32H2)
+#elifdef CONFIG_IDF_TARGET_ESP32H2
     target::esp32h2;
-#elif defined(CONFIG_IDF_TARGET_ESP32H21)
+#elifdef CONFIG_IDF_TARGET_ESP32H21
     target::esp32h21;
-#elif defined(CONFIG_IDF_TARGET_ESP32H4)
+#elifdef CONFIG_IDF_TARGET_ESP32H4
     target::esp32h4;
-#elif defined(CONFIG_IDF_TARGET_ESP32P4)
+#elifdef CONFIG_IDF_TARGET_ESP32P4
     target::esp32p4;
-#elif defined(CONFIG_IDF_TARGET_ESP32S2)
+#elifdef CONFIG_IDF_TARGET_ESP32S2
     target::esp32s2;
-#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+#elifdef CONFIG_IDF_TARGET_ESP32S3
     target::esp32s3;
-#elif defined(CONFIG_IDF_TARGET_ESP32S31)
+#elifdef CONFIG_IDF_TARGET_ESP32S31
     target::esp32s31;
 #else
     target::unknown;
@@ -87,12 +90,6 @@ consteval std::size_t alignment_for() {
     }
 
     return natural_alignment;
-}
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-constexpr std::size_t effective_alignment(std::size_t requested, std::size_t minimum) {
-    const auto normalized = requested == 0 ? natural_alignment : requested;
-    return normalized < minimum ? minimum : normalized;
 }
 
 } // namespace detail
@@ -110,37 +107,39 @@ enum class capabilities : uint32_t {
     simd = detail::simd_cap,
 };
 
-constexpr capabilities operator|(capabilities lhs, capabilities rhs) {
+constexpr capabilities operator|(capabilities lhs, capabilities rhs) noexcept {
     return static_cast<capabilities>(static_cast<std::underlying_type_t<capabilities>>(lhs) |
                                      static_cast<std::underlying_type_t<capabilities>>(rhs));
 }
 
-constexpr uint32_t get_caps(capabilities cap) {
+constexpr capabilities& operator|=(capabilities& lhs, capabilities rhs) noexcept {
+    lhs = lhs | rhs;
+    return lhs;
+}
+
+constexpr uint32_t get_caps(capabilities cap) noexcept {
     return static_cast<std::underlying_type_t<capabilities>>(cap);
 }
 
-constexpr std::size_t accelerator_alignment() {
+constexpr std::size_t accelerator_alignment() noexcept {
     return detail::alignment_for<detail::alignment_profile::accelerator>();
 }
 
-constexpr capabilities accelerator_capabilities() { return capabilities::simd; }
+constexpr capabilities accelerator_capabilities() noexcept { return capabilities::simd; }
 
 class resource : public std::pmr::memory_resource {
 public:
     static constexpr const char* tag = "esp_memory_resource";
 
-    explicit resource(
-        capabilities requested_caps = capabilities::not_specified,
-        std::pmr::memory_resource* upstream_resource = std::pmr::get_default_resource())
-        : resource(requested_caps, upstream_resource, 1) {}
+    explicit resource(capabilities requested_caps = capabilities::not_specified) noexcept
+        : resource(requested_caps, 1) {}
 
     [[nodiscard]] capabilities caps() const noexcept { return caps_; }
     [[nodiscard]] std::size_t minimum_alignment() const;
 
 protected:
-    resource(capabilities requested_caps, std::pmr::memory_resource* upstream_resource,
-             std::size_t minimum_alignment)
-        : caps_(requested_caps), upstream_(upstream_resource), min_alignment_(minimum_alignment) {}
+    resource(capabilities requested_caps, std::size_t minimum_alignment) noexcept
+        : caps_(requested_caps), min_alignment_(minimum_alignment) {}
 
 private:
     void* do_allocate(size_t bytes, size_t alignment) override;
@@ -148,7 +147,6 @@ private:
     [[nodiscard]] bool do_is_equal(const memory_resource& other) const noexcept override;
 
     capabilities caps_;
-    std::pmr::memory_resource* upstream_;
     std::size_t min_alignment_;
 };
 
@@ -157,10 +155,8 @@ public:
     static constexpr detail::alignment_profile profile = Profile;
     static constexpr std::size_t alignment = detail::alignment_for<Profile>();
 
-    explicit aligned_resource(
-        capabilities requested_caps = capabilities::not_specified,
-        std::pmr::memory_resource* upstream_resource = std::pmr::get_default_resource())
-        : resource(requested_caps, upstream_resource, alignment) {}
+    explicit aligned_resource(capabilities requested_caps = capabilities::not_specified) noexcept
+        : resource(requested_caps, alignment) {}
 };
 
 using accelerator_resource = aligned_resource<detail::alignment_profile::accelerator>;

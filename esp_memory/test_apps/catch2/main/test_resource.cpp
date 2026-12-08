@@ -229,6 +229,37 @@ TEST_CASE("resource rejects invalid hardware capability requirements", "[memory]
     REQUIRE_THROWS_AS(source.allocate(13, 1), std::bad_alloc);
 }
 
+TEST_CASE("capabilities supports combination operators and resource takes no upstream",
+          "[capabilities]") {
+    using esp::memory::capabilities;
+
+    constexpr auto combined = capabilities::dma | capabilities::internal;
+    auto mutable_caps = capabilities::dma;
+    mutable_caps |= capabilities::internal;
+    REQUIRE(mutable_caps == combined);
+
+    STATIC_REQUIRE_FALSE(
+        std::is_constructible_v<esp::memory::resource, capabilities, std::pmr::memory_resource*>);
+    STATIC_REQUIRE_FALSE(std::is_constructible_v<esp::memory::accelerator_resource, capabilities,
+                                                 std::pmr::memory_resource*>);
+}
+
+TEST_CASE("block pool routes invalid source capability failures through handler",
+          "[memory][pool][failure]") {
+    esp::memory::resource invalid{static_cast<esp::memory::capabilities>(MALLOC_CAP_INVALID)};
+    const auto capture = [](const esp::memory::pool_failure& failure) { throw failure; };
+
+    try {
+        esp::memory::block_pool_resource pool{
+            esp::memory::block_size{16}, esp::memory::number_of_blocks{2}, 8, invalid, capture};
+        FAIL("Expected failure handler to throw");
+    } catch (const esp::memory::pool_failure& failure) {
+        REQUIRE(failure.reason == esp::memory::pool_failure_reason::upstream_allocation);
+        REQUIRE(failure.bytes == 16);
+        REQUIRE(failure.alignment == 8);
+    }
+}
+
 #if CONFIG_SPIRAM
 TEST_CASE("pmr::vector can be placed in SPIRAM when available", "[spiram]") {
     if (!esp_psram_is_initialized()) {

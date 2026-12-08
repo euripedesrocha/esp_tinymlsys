@@ -1,5 +1,7 @@
 #include <cinttypes>
+#include <contracts>
 #include <cstdint>
+#include <cstdlib>
 #include <memory_resource>
 #include <vector>
 
@@ -7,6 +9,10 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_memory_resource.hpp"
+
+void handle_contract_violation(const std::contracts::contract_violation& /*violation*/) noexcept {
+    std::abort();
+}
 
 constexpr auto TAG = "memory_resource_example";
 

@@ -1,5 +1,12 @@
+#include <contracts>
+#include <cstdlib>
+
 #include "esp_console.h"
 #include "cmd_catch2.h"
+
+void handle_contract_violation(const std::contracts::contract_violation& /*violation*/) noexcept {
+    std::abort();
+}
 
 extern "C" void app_main(void) {
     esp_console_repl_t* repl = nullptr;

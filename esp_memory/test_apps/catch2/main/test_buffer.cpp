@@ -39,11 +39,7 @@ public:
 private:
     void* do_allocate(std::size_t bytes, std::size_t alignment) override {
         if (allocations == max_allocations) {
-#if defined(__cpp_exceptions)
             throw std::bad_alloc{};
-#else
-            std::abort();
-#endif
         }
         ++allocations;
         auto* address = std::pmr::new_delete_resource()->allocate(bytes, alignment);
@@ -76,10 +72,8 @@ TEST_CASE("fixed block pool returns aligned pointers and reuses out-of-order blo
             pointer = static_cast<std::byte*>(pool.allocate(13, 16));
             REQUIRE(reinterpret_cast<std::uintptr_t>(pointer) % 16 == 0);
         }
-#if defined(__cpp_exceptions)
         REQUIRE_THROWS_AS(pool.allocate(13, 16), std::bad_alloc);
         REQUIRE(upstream.allocations == 4);
-#endif
         auto* address = held[3];
         pool.deallocate(held[3], 13, 16);
         auto* replacement = static_cast<std::byte*>(pool.allocate(13, 16));
@@ -158,7 +152,6 @@ TEST_CASE("fixed block pool supports concurrent raw-pointer checkout",
     REQUIRE(distinct.load());
 }
 
-#if defined(__cpp_exceptions)
 namespace {
 [[noreturn]] void capture_failure(const esp::memory::pool_failure& failure) { throw failure; }
 
@@ -266,5 +259,3 @@ TEST_CASE("block pool reports rejected allocation requests", "[memory][pool][fai
     expect_failure([&] { (void)bounded.allocate(64, 16); }, {unsupported_request, 64, 16});
     expect_failure([&] { (void)bounded.allocate(32, 32); }, {unsupported_request, 32, 32});
 }
-
-#endif
