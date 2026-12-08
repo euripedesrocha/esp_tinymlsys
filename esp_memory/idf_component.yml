@@ -2,14 +2,13 @@ dependencies:
   idf:
     version: ">=6.0"
 description: ESP-IDF polymorphic memory resources and bounded buffer ownership
-documentation: https://github.com/euripedesrocha/esp-memory/tree/main/docs
 examples:
   - path: examples/memory_resource
 files:
   use_gitignore: true
-issues: https://github.com/euripedesrocha/esp-memory/issues
+issues: https://github.com/euripedesrocha/esp_tinymlsys/issues
 license: Apache-2.0
-repository: https://github.com/euripedesrocha/esp-memory.git
+repository: https://github.com/euripedesrocha/esp_tinymlsys.git
 tags:
   - esp-idf
   - allocator
@@ -18,5 +17,5 @@ tags:
   - buffer-pool
   - stl
   - dsp
-url: https://github.com/euripedesrocha/esp-memory
+url: https://github.com/euripedesrocha/esp_tinymlsys/tree/main/esp_memory
 version: 0.1.0

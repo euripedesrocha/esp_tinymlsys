@@ -4,13 +4,10 @@
 that exposes `std::pmr::memory_resource`
 implementations backed by `heap_caps_*` allocation.
 
-The current public API is intentionally small:
+The public API under `esp::memory` covers two headers:
 
-- `esp::memory::resource`
-- `esp::memory::accelerator_resource`
-- `esp::memory::accelerator_alignment()`
-- `esp::memory::accelerator_capabilities()`
-- `esp::memory::capabilities`
+- [`include/esp_memory_resource.hpp`](include/esp_memory_resource.hpp): `resource`, `accelerator_resource`, `accelerator_alignment()`, `accelerator_capabilities()`, `capabilities`, `get_caps()`
+- [`include/esp_memory_block_pool_resource.hpp`](include/esp_memory_block_pool_resource.hpp): `block_pool_resource`, `block_size`, `number_of_blocks`, `pool_failure_reason`, `pool_failure`, `pool_failure_handler`, `allocation_failure`
 
 This component is meant to support higher-level DSP, ML, and systems code that
 needs STL/PMR-friendly access to Espressif heap capabilities and alignment
@@ -23,7 +20,9 @@ rules.
 ## Requirements
 
 - ESP-IDF `>= 6.0`
-- C++23
+- C++26 with `-fcontracts` (GCC 16)
+- `CONFIG_COMPILER_CXX_EXCEPTIONS=y`
+- Application-defined `handle_contract_violation(const std::contracts::contract_violation&) noexcept`
 
 ## Install
 
@@ -97,16 +96,43 @@ backing storage.
 alignas(esp::memory::accelerator_alignment()) std::array<std::byte, 1024> scratch{};
 ```
 
+### `esp::memory::block_pool_resource`
+
+`block_pool_resource` is a lock-free, fixed-size `std::pmr::memory_resource`
+pool (1 to 32 blocks) that pre-allocates all blocks from an upstream memory
+resource during construction and serves checkout/return atomically without
+further upstream heap calls.
+
+```cpp
+#include "esp_memory_block_pool_resource.hpp"
+#include "esp_memory_resource.hpp"
+
+esp::memory::resource dma_mem{
+    esp::memory::capabilities::dma | esp::memory::capabilities::internal};
+
+esp::memory::block_pool_resource pool{
+    esp::memory::block_size{256},
+    esp::memory::number_of_blocks{4},
+    dma_mem};
+```
+
+When constructed with an `esp::memory::resource&`, block alignment is raised to
+at least `source.minimum_alignment()`. Internal pool metadata is allocated from
+8-bit internal RAM on ESP-IDF so the pool object itself may live in PSRAM.
+
 ## Failure Semantics
 
 Allocation is strict.
 
-If the requested capabilities or alignment cannot be satisfied,
-`esp::memory::resource` throws `std::bad_alloc`. It does not silently fall back
-to the upstream PMR resource.
-
-That behavior is deliberate: capability-sensitive allocations should either
-succeed with the requested policy or fail explicitly.
+- `esp::memory::resource` enforces `bytes > 0` and power-of-two `alignment`
+  via C++26 contracts (mirroring ESP-IDF's `heap_caps_aligned_alloc`) and
+  throws `std::bad_alloc` if the requested capabilities or alignment cannot be
+  satisfied.
+- `esp::memory::block_pool_resource` checks constructor arguments,
+  deallocation ownership/double-free, and teardown invariants via C++26
+  contracts, and invokes its `pool_failure_handler` (default:
+  `allocation_failure`, which throws `std::bad_alloc`) on upstream allocation
+  failures, exhaustion, or unsupported requests.
 
 ## Validation
 
@@ -121,10 +147,9 @@ Run the static validation flow with:
 idf.py -C test_apps/verify verify
 ```
 
-That command runs:
-
-- `clang-tidy` against the library
-- a GCC static-analyzer build
+That command runs a GCC `-fanalyzer` + `-Werror` build covering both
+`esp_memory_resource.cpp` and `esp_memory_block_pool_resource.hpp`
+(`clang-tidy` is skipped while `esp-clang` does not support C++26 `-fcontracts`).
 
 Run the hardware-backed functional tests with:
 
@@ -144,6 +169,6 @@ A simple PMR example is available under [examples/memory_resource](examples/memo
   target and ESP-IDF expose it.
 - The public namespace is `esp::memory`.
 
-## Reference
+## License
 
-See [docs/api.md](docs/api.md) for a compact API reference.
+See [LICENSE](LICENSE) (Apache-2.0).
