@@ -18,8 +18,16 @@ cmake-build-*/
 # ESP-IDF generated project state
 sdkconfig
 sdkconfig.old
+sdkconfig.clang
+sdkconfig.clang.old
+sdkconfig.gcc_analyzer
+sdkconfig.gcc_analyzer.old
 **/sdkconfig
 **/sdkconfig.old
+**/sdkconfig.clang
+**/sdkconfig.clang.old
+**/sdkconfig.gcc_analyzer
+**/sdkconfig.gcc_analyzer.old
 managed_components/
 **/managed_components/
 dependencies.lock
