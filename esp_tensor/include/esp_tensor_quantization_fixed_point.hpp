@@ -1,9 +1,12 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <ranges>
 #include <type_traits>
 

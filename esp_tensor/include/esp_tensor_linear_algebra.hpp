@@ -1,9 +1,12 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <concepts>
 #include <numeric>
 
 #include "dsps_dotprod.h"
+#include "esp_err.h"
 #include "esp_tensor_hal.hpp"
 #include "esp_tensor_domain_concepts.hpp"
 
@@ -17,10 +20,17 @@ pre(lhs.shape() == rhs.shape()) pre(out.size() == 1) {
     using input_value_type = typename decltype(lhs)::domain_type::value_type;
     using output_value_type = typename decltype(out)::domain_type::value_type;
 
+    if (lhs.empty()) {
+        out.data()[0] = output_value_type{};
+        return;
+    }
+
     if constexpr (std::same_as<input_value_type, float> && std::same_as<output_value_type, float>) {
         if constexpr (hal::active_target() == hal::target::esp32s3 ||
                       hal::active_target() == hal::target::esp32p4) {
-            dsps_dotprod_f32(lhs.data(), rhs.data(), out.data(), static_cast<int>(lhs.size()));
+            [[maybe_unused]] const auto status =
+                dsps_dotprod_f32(lhs.data(), rhs.data(), out.data(), static_cast<int>(lhs.size()));
+            contract_assert(status == ESP_OK);
             return;
         }
     }

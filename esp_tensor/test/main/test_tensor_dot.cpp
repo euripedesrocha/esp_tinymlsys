@@ -215,3 +215,28 @@ TEST_CASE("dot produces zero for empty inputs", "[dot]") {
 
     REQUIRE(out[0] == 0.0F);
 }
+
+TEST_CASE("fixed-point dot writes into rank-2 single-element output view", "[dot]") {
+    alignas(16) auto lhs = std::to_array<std::int16_t>({16384, 8192, 0, 0});
+    alignas(16) auto rhs = std::to_array<std::int16_t>({16384, 8192, 0, 0});
+    auto out = std::to_array<std::int16_t>({0});
+
+    const auto lhs_view = tensor_view(lhs, tensor_shape{4}, domain::fixed_point<std::int16_t>{});
+    const auto rhs_view = tensor_view(rhs, tensor_shape{4}, domain::fixed_point<std::int16_t>{});
+    auto out_view = tensor_view(out, tensor_shape{1, 1}, domain::fixed_point<std::int16_t>{});
+
+    linear_algebra::dot(lhs_view, rhs_view, out_view);
+
+    REQUIRE(out[0] == 10240);
+}
+
+TEST_CASE("hal active_target detects configured ESP-IDF target without prior sdkconfig include",
+          "[hal]") {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    STATIC_REQUIRE(hal::active_target() == hal::target::esp32s3);
+#elif defined(CONFIG_IDF_TARGET_ESP32P4)
+    STATIC_REQUIRE(hal::active_target() == hal::target::esp32p4);
+#else
+    STATIC_REQUIRE(hal::active_target() == hal::target::unknown);
+#endif
+}

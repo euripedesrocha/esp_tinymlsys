@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <concepts>
@@ -80,7 +82,7 @@ inline std::int32_t raw_dot_s8(const std::int8_t* lhs, const std::int8_t* rhs, s
 
 inline std::int64_t raw_dot_s16(const std::int16_t* lhs, const std::int16_t* rhs, std::size_t size)
     pre(hal::is_aligned(lhs, hal::esp32s3::simd_alignment))
-        pre(hal::is_aligned(rhs, hal::esp32s3::simd_alignment)) {
+        pre(hal::is_aligned(rhs, hal::esp32s3::simd_alignment)) pre(size >= 8 && size % 8 == 0) {
 
     return esp_tensor_dot_s16_raw_esp32s3(lhs, rhs, static_cast<int>(size));
 }
@@ -143,7 +145,8 @@ pre(lhs.shape() == rhs.shape()) pre(out.size() == 1) {
     }
 
     constexpr auto result_fractional_bits = 2 * domain::fixed_point<value_type>::fractional_bits;
-    out[0] = quantization::requantize_fixed_point<out_value_type, result_fractional_bits>(result);
+    out.data()[0] =
+        quantization::requantize_fixed_point<out_value_type, result_fractional_bits>(result);
 }
 
 } // namespace esp::tensor

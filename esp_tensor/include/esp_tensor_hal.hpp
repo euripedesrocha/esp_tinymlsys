@@ -1,7 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+
+#include "sdkconfig.h"
 
 namespace esp::tensor::hal {
 
