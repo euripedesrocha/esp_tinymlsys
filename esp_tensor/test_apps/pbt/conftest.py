@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
+import sys
 
 import pytest
+
+_PBT_DIR = str(Path(__file__).resolve().parent)
+if _PBT_DIR not in sys.path:
+    sys.path.insert(0, _PBT_DIR)
 
 from rpc import RpcClient
 

@@ -8,28 +8,28 @@ channel.
 ## Running Tests
 
 ```sh
-pytest pbt_test
+pytest esp_tensor/test_apps/pbt
 ```
 
 Use `--pbt-examples` to control how many Hypothesis examples are generated for
 each tensor case. The default is `100`:
 
 ```sh
-pytest pbt_test --pbt-examples 250
+pytest esp_tensor/test_apps/pbt --pbt-examples 250
 ```
 
 Run RPC transport validation explicitly when changing the framing layer or the
 host RPC client:
 
 ```sh
-pytest pbt_test --run-rpc-transport
+pytest esp_tensor/test_apps/pbt --run-rpc-transport
 ```
 
 When checking that the connected target is running the same binary that was just
 built, ask pytest-embedded to confirm the target ELF hash:
 
 ```sh
-pytest pbt_test --confirm-target-elf-sha256 yes
+pytest esp_tensor/test_apps/pbt --confirm-target-elf-sha256 yes
 ```
 
 ## Hypothesis Shrinking Workflow
@@ -42,7 +42,7 @@ assertion.
 Once a failure occurs, inspect shrinking running a failing property with verbose output:
 
 ```sh
-pytest pbt_test/pytest_rpc_tensor_arith.py -vv --tb=short --hypothesis-show-statistics
+pytest esp_tensor/test_apps/pbt/pytest_rpc_tensor_arith.py -vv --tb=short --hypothesis-show-statistics
 ```
 
 For even more detail while debugging a specific property, temporarily add
