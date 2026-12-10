@@ -8,11 +8,10 @@
 #include <numeric>
 #include <type_traits>
 
+#include "esp_tensor_backend.hpp"
 #include "esp_tensor_domain_concepts.hpp"
 #include "esp_tensor_hal.hpp"
 #include "esp_tensor_numeric.hpp"
-
-#include "esp_nn.h"
 
 namespace esp::tensor::arith {
 
@@ -238,11 +237,21 @@ namespace esp_nn {
 inline void add(const affine_tensor_view auto lhs, const affine_tensor_view auto rhs,
                 affine_tensor_view auto out, const arith::affine_add_plan& plan)
     pre(add_plan_is_supported(plan)) {
-    ::esp_nn_add_elementwise_s8(
-        lhs.data(), rhs.data(), plan.lhs_input_offset, plan.rhs_input_offset, plan.lhs_multiplier,
-        plan.rhs_multiplier, plan.lhs_input_shift, plan.rhs_input_shift, plan.left_shift,
-        out.data(), plan.out_zero_point, plan.out_multiplier, plan.out_shift, plan.activation_min,
-        plan.activation_max, static_cast<std::int32_t>(out.size()));
+    backend::add_affine_s8(lhs.data(), rhs.data(), out.data(), out.size(),
+                           {
+                               .lhs_input_offset = plan.lhs_input_offset,
+                               .rhs_input_offset = plan.rhs_input_offset,
+                               .lhs_multiplier = plan.lhs_multiplier,
+                               .rhs_multiplier = plan.rhs_multiplier,
+                               .lhs_input_shift = plan.lhs_input_shift,
+                               .rhs_input_shift = plan.rhs_input_shift,
+                               .left_shift = plan.left_shift,
+                               .out_zero_point = plan.out_zero_point,
+                               .out_multiplier = plan.out_multiplier,
+                               .out_shift = plan.out_shift,
+                               .activation_min = plan.activation_min,
+                               .activation_max = plan.activation_max,
+                           });
 }
 
 inline void add(const affine_tensor_view auto lhs, const affine_tensor_view auto rhs,

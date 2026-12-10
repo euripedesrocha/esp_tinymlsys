@@ -10,7 +10,7 @@
 #include <numeric>
 #include <type_traits>
 
-#include "dsps_dotprod.h"
+#include "esp_tensor_backend.hpp"
 #include "esp_tensor_domain_concepts.hpp"
 #include "esp_tensor_hal.hpp"
 #include "esp_tensor_quantization_fixed_point.hpp"
@@ -29,9 +29,6 @@ inline std::int64_t scalar_dot(const fixed_point_tensor_view auto lhs,
 }
 
 } // namespace esp::tensor::detail
-
-extern "C" std::int64_t esp_tensor_dot_s16_raw_esp32s3(const std::int16_t* lhs,
-                                                       const std::int16_t* rhs, int len);
 
 namespace esp::tensor::detail::esp32s3 {
 
@@ -74,17 +71,13 @@ consteval std::size_t max_dot_batch_elements_for() {
 inline std::int32_t raw_dot_s8(const std::int8_t* lhs, const std::int8_t* rhs, std::size_t size)
     pre(hal::is_aligned(lhs, hal::esp32s3::simd_alignment))
         pre(hal::is_aligned(rhs, hal::esp32s3::simd_alignment)) {
-
-    auto result = std::int32_t{};
-    dsps_dp_s8(lhs, rhs, &result, static_cast<int>(size));
-    return result;
+    return backend::dot_s8_esp32s3(lhs, rhs, size);
 }
 
 inline std::int64_t raw_dot_s16(const std::int16_t* lhs, const std::int16_t* rhs, std::size_t size)
     pre(hal::is_aligned(lhs, hal::esp32s3::simd_alignment))
         pre(hal::is_aligned(rhs, hal::esp32s3::simd_alignment)) pre(size >= 8 && size % 8 == 0) {
-
-    return esp_tensor_dot_s16_raw_esp32s3(lhs, rhs, static_cast<int>(size));
+    return backend::dot_s16_esp32s3(lhs, rhs, size);
 }
 
 inline std::int64_t dot_impl(const fixed_point_tensor_view auto lhs,

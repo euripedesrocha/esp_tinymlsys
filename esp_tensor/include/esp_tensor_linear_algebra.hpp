@@ -5,10 +5,9 @@
 #include <concepts>
 #include <numeric>
 
-#include "dsps_dotprod.h"
-#include "esp_err.h"
-#include "esp_tensor_hal.hpp"
+#include "esp_tensor_backend.hpp"
 #include "esp_tensor_domain_concepts.hpp"
+#include "esp_tensor_hal.hpp"
 
 namespace esp::tensor {
 
@@ -28,9 +27,9 @@ pre(lhs.shape() == rhs.shape()) pre(out.size() == 1) {
     if constexpr (std::same_as<input_value_type, float> && std::same_as<output_value_type, float>) {
         if constexpr (hal::active_target() == hal::target::esp32s3 ||
                       hal::active_target() == hal::target::esp32p4) {
-            [[maybe_unused]] const auto status =
-                dsps_dotprod_f32(lhs.data(), rhs.data(), out.data(), static_cast<int>(lhs.size()));
-            contract_assert(status == ESP_OK);
+            [[maybe_unused]] const bool ok =
+                detail::backend::dot_f32(lhs.data(), rhs.data(), out.data(), lhs.size());
+            contract_assert(ok);
             return;
         }
     }

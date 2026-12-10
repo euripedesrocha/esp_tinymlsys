@@ -1,7 +1,20 @@
+idf_build_get_property(tensor_target IDF_TARGET)
+
+set(tensor_sources "esp_tensor_backend.cpp")
+if(tensor_target STREQUAL "esp32s3")
+    list(APPEND tensor_sources "esp_tensor_dot_s16_esp32s3.S")
+endif()
+
+set(tensor_priv_requires)
+if(NOT tensor_target STREQUAL "linux")
+    list(APPEND tensor_priv_requires esp-nn esp-dsp)
+endif()
+
 idf_component_register(
-    SRCS "esp_tensor_dot_s16_esp32s3.S"
+    SRCS ${tensor_sources}
     INCLUDE_DIRS "include"
-    REQUIRES esp_contracts esp-nn esp-dsp
+    REQUIRES esp_contracts
+    PRIV_REQUIRES ${tensor_priv_requires}
 )
 
 if(NOT CONFIG_COMPILER_CXX_EXCEPTIONS)

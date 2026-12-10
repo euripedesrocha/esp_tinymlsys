@@ -8,7 +8,7 @@
 #include <ranges>
 #include <type_traits>
 
-#include "dsps_add.h"
+#include "esp_tensor_backend.hpp"
 #include "esp_tensor_domain_concepts.hpp"
 #include "esp_tensor_hal.hpp"
 #include "esp_tensor_numeric.hpp"
@@ -36,13 +36,11 @@ inline void add(const fixed_point_tensor_view auto lhs, const fixed_point_tensor
 
         if constexpr (std::same_as<value_type, std::int16_t>) {
             if (processed > 0) {
-                dsps_add_s16_aes3(lhs.data(), rhs.data(), out.data(), static_cast<int>(processed),
-                                  1, 1, 1, 0);
+                backend::add_s16_esp32s3(lhs.data(), rhs.data(), out.data(), processed);
             }
         } else if constexpr (std::same_as<value_type, std::int8_t>) {
             if (processed > 0) {
-                dsps_add_s8_aes3(lhs.data(), rhs.data(), out.data(), static_cast<int>(processed), 1,
-                                 1, 1, 0);
+                backend::add_s8_esp32s3(lhs.data(), rhs.data(), out.data(), processed);
             }
         }
     }
