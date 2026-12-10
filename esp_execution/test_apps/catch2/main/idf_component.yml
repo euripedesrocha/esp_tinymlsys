@@ -2,6 +2,9 @@ dependencies:
   idf:
     version: ">=6.0"
   espressif/catch2: "^3.7.0"
+  esp_contracts:
+    version: "*"
+    override_path: ../../../../esp_contracts
   esp_execution:
     version: "*"
     override_path: ../../..

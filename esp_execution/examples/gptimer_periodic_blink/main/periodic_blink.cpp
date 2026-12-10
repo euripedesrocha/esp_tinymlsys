@@ -1,20 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 #include <chrono>
-#include <contracts>
 #include <cstdint>
 #include <driver/gpio.h>
 #include <esp_log.h>
-#include <esp_system.h>
 #include "esp_execution.hpp"
 #include "esp_execution/ext/repeat.hpp"
 #include "esp_execution/freertos/task_context.hpp"
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_execution/idf/periodic_timer_source.hpp"
-
-void handle_contract_violation(const std::contracts::contract_violation&) noexcept {
-    esp_system_abort("Contract violation");
-}
 
 namespace {
 constexpr auto led_gpio = GPIO_NUM_21;

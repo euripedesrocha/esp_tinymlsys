@@ -3,23 +3,13 @@
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
-#include <contracts>
-
 #include "commands.hpp"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_log_level.h"
-#include "esp_system.h"
 #include "rpc_transport.hpp"
 
 #include "driver/usb_serial_jtag.h"
-
-void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
-    const auto location = violation.location();
-    ESP_LOGE("pbt_rpc", "Contract violation: %s at %s:%lu", violation.comment(),
-             location.file_name(), static_cast<unsigned long>(location.line()));
-    esp_system_abort("ESP_CONTRACT_VIOLATION");
-}
 
 #if !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #error "pbt_test RPC transport requires USB Serial/JTAG console"

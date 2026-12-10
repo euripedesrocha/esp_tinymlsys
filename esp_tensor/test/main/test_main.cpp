@@ -3,24 +3,13 @@
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
-#include <contracts>
-#include <cstdlib>
 #include <stdio.h>
 #include <string.h>
 
 #include "cmd_catch2.h"
 #include "esp_console.h"
 #include "esp_err.h"
-#include "esp_log.h"
-#include "esp_system.h"
 #include "soc/soc_caps.h"
-
-void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
-    const auto location = violation.location();
-    ESP_LOGE("esp_tensor_test", "Contract violation: %s at %s:%lu", violation.comment(),
-             location.file_name(), static_cast<unsigned long>(location.line()));
-    esp_system_abort("ESP_CONTRACT_VIOLATION");
-}
 
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
 #if !CONFIG_ESP_CONSOLE_SECONDARY_NONE

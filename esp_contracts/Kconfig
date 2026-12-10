@@ -1,0 +1,42 @@
+menu "ESP Contracts"
+
+    choice ESP_CONTRACTS_DEFAULT_SEMANTIC
+        prompt "Default C++26 contract evaluation semantic"
+        default ESP_CONTRACTS_DEFAULT_SEMANTIC_ENFORCE
+        help
+            Semantic passed to GCC via -fcontract-evaluation-semantic across all
+            C++ translation units using esp_contracts.
+
+    config ESP_CONTRACTS_DEFAULT_SEMANTIC_ENFORCE
+        bool "Enforce (log and abort)"
+        help
+            Evaluate contract predicates, invoke handle_contract_violation, and terminate.
+
+    config ESP_CONTRACTS_DEFAULT_SEMANTIC_QUICK_ENFORCE
+        bool "Quick enforce (abort without violation handler)"
+        help
+            Evaluate contract predicates and terminate immediately without emitting
+            violation metadata or calling handle_contract_violation.
+
+    config ESP_CONTRACTS_DEFAULT_SEMANTIC_OBSERVE
+        bool "Observe (log and continue)"
+        help
+            Evaluate contract predicates, invoke handle_contract_violation, and continue.
+
+    config ESP_CONTRACTS_DEFAULT_SEMANTIC_IGNORE
+        bool "Ignore (disable evaluation)"
+        help
+            Do not evaluate contract predicates.
+
+    endchoice
+
+    config ESP_CONTRACTS_DEFAULT_HANDLER
+        bool "Provide default handle_contract_violation implementation"
+        default y
+        help
+            Compile a shared handle_contract_violation() that logs structured violation
+            details via esp::contracts::log_violation() and aborts only when
+            violation.is_terminating() is true (preserving observe mode).
+            Disable this if your application defines its own handle_contract_violation().
+
+endmenu

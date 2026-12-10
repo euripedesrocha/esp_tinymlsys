@@ -1,4 +1,7 @@
 dependencies:
+  esp_contracts:
+    version: '*'
+    override_path: ../../../esp_contracts
   esp_tensor:
     version: '*'
     override_path: ../..

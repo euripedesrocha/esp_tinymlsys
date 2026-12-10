@@ -1,17 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
-#include <contracts>
 #include <cstddef>
-#include <cstdlib>
 #include <memory_resource>
 #include <vector>
 
 #include "esp_memory_block_pool_resource.hpp"
 #include "esp_memory_resource.hpp"
-
-void handle_contract_violation(const std::contracts::contract_violation& /*violation*/) noexcept {
-    std::abort();
-}
 
 extern "C" void app_main(void) {
     using esp::memory::accelerator_capabilities;

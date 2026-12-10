@@ -1,6 +1,7 @@
 dependencies:
   idf:
     version: ">=6.0"
+  esp_contracts: "^0.1.0"
 description: C++26 RAII wrappers and chrono adaptations for ESP-IDF FreeRTOS
 files:
   use_gitignore: true

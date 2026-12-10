@@ -3,25 +3,15 @@
 
 #include "esp_execution/ext/repeat.hpp"
 #include <chrono>
-#include <contracts>
 #include <cstdint>
 #include <exception>
 
 #include <esp_log.h>
-#include <esp_system.h>
 
 #include "esp_execution/idf/gptimer_sender.hpp"
 #include "esp_execution.hpp"
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_execution/freertos/task_context.hpp"
-
-void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
-    const auto location = violation.location();
-    ESP_LOGE("ping-pong", "Contract violation: %s at %s:%u:%u (%s)", violation.comment(),
-             location.file_name(), static_cast<unsigned>(location.line()),
-             static_cast<unsigned>(location.column()), location.function_name());
-    esp_system_abort("Contract violation");
-}
 
 namespace {
 

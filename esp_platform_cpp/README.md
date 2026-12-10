@@ -47,7 +47,7 @@ idf_component_register(SRCS "main.cpp" REQUIRES esp_platform_cpp)
 Include `esp_platform_cpp/gptimer.hpp` to use the timer. Build with
 `idf.py build`; the component supplies its C++26, contract, and reflection
 compiler flags.
-The application must define `handle_contract_violation` for contract failures.
+`esp_contracts` provides a default `handle_contract_violation` (configurable via `CONFIG_ESP_CONTRACTS_DEFAULT_HANDLER`).
 See [native GPTimer tests](test_apps/catch2/main/test_gptimer.cpp) for wrapper
 usage and the [test-app README](test_apps/catch2/README.md) for build and run
 commands.

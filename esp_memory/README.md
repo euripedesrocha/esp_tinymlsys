@@ -20,9 +20,8 @@ rules.
 ## Requirements
 
 - ESP-IDF `>= 6.0`
-- C++26 with `-fcontracts` (GCC 16)
+- C++26 with `-fcontracts` (GCC 16, provided via `esp_contracts`)
 - `CONFIG_COMPILER_CXX_EXCEPTIONS=y`
-- Application-defined `handle_contract_violation(const std::contracts::contract_violation&) noexcept`
 
 ## Install
 

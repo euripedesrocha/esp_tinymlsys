@@ -1,5 +1,8 @@
 dependencies:
   idf:
     version: ">=6.0"
+  esp_contracts:
+    version: "*"
+    override_path: ../../../../esp_contracts
   euripedesrocha/esp_memory:
     override_path: ../../..

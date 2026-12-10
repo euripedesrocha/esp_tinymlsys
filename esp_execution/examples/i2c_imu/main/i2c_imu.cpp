@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <array>
 #include <concepts>
-#include <contracts>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -10,7 +9,6 @@
 #include <system_error>
 #include <utility>
 #include <esp_log.h>
-#include <esp_system.h>
 #include "esp_execution.hpp"
 #include "esp_execution/ext/next.hpp"
 #include "esp_execution/ext/repeat.hpp"
@@ -19,13 +17,6 @@
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_platform_cpp/i2c.hpp"
 #include "lsm6ds3_fifo.hpp"
-
-void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
-    const auto location = violation.location();
-    ESP_LOGE("i2c-imu", "Contract: %s at %s:%u", violation.comment(), location.file_name(),
-             static_cast<unsigned>(location.line()));
-    esp_system_abort("Contract violation");
-}
 
 namespace {
 namespace execution = esp::execution;

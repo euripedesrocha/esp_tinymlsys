@@ -9,7 +9,7 @@ Checks: >
   -readability-magic-numbers,
   -readability-avoid-const-params-in-decls,
   performance-*
-HeaderFilterRegex: '^.*/(esp_tensor|esp_memory|esp_platform_cpp|esp_freertos_cpp|esp_execution)/include/.*'
+HeaderFilterRegex: '^.*/(esp_contracts|esp_tensor|esp_memory|esp_platform_cpp|esp_freertos_cpp|esp_execution)/include/.*'
 WarningsAsErrors: >
   clang-analyzer-*,
   bugprone-*,

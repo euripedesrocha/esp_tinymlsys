@@ -1,6 +1,7 @@
 dependencies:
   idf:
     version: ">=6.0"
+  esp_contracts: "^0.1.0"
   esp_freertos_cpp: "^0.1.0"
   esp_platform_cpp:
     version: "^0.1.0"

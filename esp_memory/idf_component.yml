@@ -1,6 +1,7 @@
 dependencies:
   idf:
     version: ">=6.0"
+  esp_contracts: "^0.1.0"
 description: ESP-IDF polymorphic memory resources and bounded buffer ownership
 examples:
   - path: examples/memory_resource

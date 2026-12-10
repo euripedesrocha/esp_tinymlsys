@@ -3,9 +3,6 @@
 
 #include <chrono>
 
-#include <contracts>
-#include <cstdio>
-
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -16,17 +13,7 @@
 #include "esp_execution/then.hpp"
 #include "esp_err.h"
 #include "esp_log.h"
-#include "esp_system.h"
 #include "led_strip.h"
-
-void handle_contract_violation(const std::contracts::contract_violation& violation) noexcept {
-    const auto location = violation.location();
-    char details[384];
-    std::snprintf(details, sizeof(details), "Contract violation: %s at %s:%u:%u (%s)",
-                  violation.comment(), location.file_name(), static_cast<unsigned>(location.line()),
-                  static_cast<unsigned>(location.column()), location.function_name());
-    esp_system_abort(details);
-}
 
 namespace {
 
