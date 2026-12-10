@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include "esp_tensor_concepts.hpp"
@@ -23,7 +25,7 @@ inline void requantize_impl(auto /*input*/, auto /*output*/) {
 namespace esp::tensor::arith {
 
 inline void add(const tensor_view_like auto lhs, const tensor_view_like auto rhs,
-                tensor_view_like auto out)
+                mutable_tensor_view_like auto out)
     requires same_tensor_domain<decltype(lhs), decltype(rhs), decltype(out)> &&
              same_tensor_shape<decltype(lhs), decltype(rhs), decltype(out)> &&
              same_tensor_value_type<decltype(lhs), decltype(rhs), decltype(out)>
@@ -36,7 +38,7 @@ pre(lhs.shape() == rhs.shape()) pre(lhs.shape() == out.shape()) {
 namespace esp::tensor::linear_algebra {
 
 inline void dot(const tensor_view_like auto lhs, const tensor_view_like auto rhs,
-                tensor_view_like auto out)
+                mutable_tensor_view_like auto out)
     requires same_tensor_domain<decltype(lhs), decltype(rhs), decltype(out)>
 pre(lhs.shape() == rhs.shape()) pre(out.size() == 1) {
     dot_impl(lhs, rhs, out);
@@ -46,7 +48,7 @@ pre(lhs.shape() == rhs.shape()) pre(out.size() == 1) {
 
 namespace esp::tensor::quantization {
 
-inline void requantize(const tensor_view_like auto input, tensor_view_like auto output)
+inline void requantize(const tensor_view_like auto input, mutable_tensor_view_like auto output)
     requires same_tensor_shape<decltype(input), decltype(output)>
 pre(input.shape() == output.shape()) {
     requantize_impl(input, output);

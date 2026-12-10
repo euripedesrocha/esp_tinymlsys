@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <concepts>
@@ -35,7 +37,9 @@ public:
      * @brief Creates an empty default-initialized tensor view.
      *
      */
-    constexpr tensor_view() = default;
+    constexpr tensor_view()
+        requires(rank_value > 0)
+    = default;
 
     /**
      * @brief Creates a borrowed view over a compatible tensor-like owner.
@@ -92,12 +96,7 @@ public:
      *
      * @return Pointer to the first borrowed element.
      */
-    [[nodiscard]] constexpr decltype(auto) data(this auto& self) {
-        using pointer_type =
-            std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(self)>>,
-                               std::add_const_t<element_type>*, element_type*>;
-        return static_cast<pointer_type>(self.view_v.data_handle());
-    }
+    [[nodiscard]] constexpr element_type* data() const noexcept { return view_v.data_handle(); }
 
     /**
      * @brief Returns an iterator to the first borrowed element.
@@ -106,7 +105,7 @@ public:
      *
      * @return Iterator to the first borrowed element.
      */
-    [[nodiscard]] constexpr auto begin(this auto& self) { return self.data(); }
+    [[nodiscard]] constexpr element_type* begin() const noexcept { return data(); }
 
     /**
      * @brief Returns an iterator one past the last borrowed element.
@@ -115,7 +114,7 @@ public:
      *
      * @return Iterator one past the last borrowed element.
      */
-    [[nodiscard]] constexpr auto end(this auto& self) { return self.data() + self.size(); }
+    [[nodiscard]] constexpr element_type* end() const noexcept { return data() + size(); }
 
     /**
      * @brief Returns the logical shape metadata of the view.
@@ -167,22 +166,15 @@ public:
      * @param indices One index per tensor axis.
      * @return Reference-like access to the selected element.
      */
-    [[nodiscard]] constexpr decltype(auto) operator[](this auto& self, Indices... indices) {
-        return self.view()[static_cast<size_type>(indices)...];
+    [[nodiscard]] constexpr decltype(auto) operator[](Indices... indices) const {
+        return view_v[static_cast<size_type>(indices)...];
     }
 
 private:
     constexpr tensor_view(element_type* data, size_type available_size, const shape_type& shape,
                           Domain domain) pre(available_size >= detail::logical_element_count(shape))
+        pre(detail::logical_element_count(shape) == 0 || data != nullptr)
         : view_v(data, detail::make_extents(shape)), shape_v(shape), domain_v(domain) {}
-
-    [[nodiscard]] constexpr auto view(this auto& self) {
-        using view_element_type =
-            std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(self)>>,
-                               std::add_const_t<element_type>, element_type>;
-        return detail::md::mdspan<view_element_type, dynamic_extents<rank_value>>(
-            self.view_v.data_handle(), detail::make_extents(self.shape_v));
-    }
 
     mdspan_type view_v{};
     shape_type shape_v{};

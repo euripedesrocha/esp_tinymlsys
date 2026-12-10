@@ -74,14 +74,14 @@ TEST_CASE("tensor view accepts one-dimensional contiguous spans", "[tensor_view]
     REQUIRE_FALSE(vector_view.empty());
 }
 
-TEST_CASE("tensor view supports flat iteration over contiguous storage", "[tensor_view]") {
+TEST_CASE("tensor view uses shallow-const semantics and supports flat iteration", "[tensor_view]") {
     auto values = std::to_array<float>({1.0F, 2.0F, 3.0F, 4.0F});
     tensor_view view(values, tensor_shape{2, 2}, domain::no_quantization<float>{});
     using const_iterator = decltype(std::as_const(view).begin());
     using const_reference = decltype(std::as_const(view)[0, 0]);
 
-    STATIC_REQUIRE(std::same_as<const_iterator, const float*>);
-    STATIC_REQUIRE(std::same_as<const_reference, const float&>);
+    STATIC_REQUIRE(std::same_as<const_iterator, float*>);
+    STATIC_REQUIRE(std::same_as<const_reference, float&>);
 
     float next = 10.0F;
     for (auto& value : view) {
@@ -261,4 +261,26 @@ TEST_CASE("tensor view deduces one dimensional shape from range", "[tensor_view]
     REQUIRE(view.shape() == tensor_shape{4});
     REQUIRE(view.size() == 4);
     REQUIRE(view[2] == 3);
+}
+
+TEST_CASE("tensor view rejects non-borrowed rvalue ranges", "[tensor_view]") {
+    using view_type = tensor_view<float, domain::no_quantization<float>, tensor_shape<1>>;
+
+    STATIC_REQUIRE_FALSE(std::constructible_from<view_type, std::vector<float>>);
+    STATIC_REQUIRE_FALSE(std::constructible_from<view_type, std::vector<float>, tensor_shape<1>>);
+    STATIC_REQUIRE(std::constructible_from<view_type, std::vector<float>&>);
+    STATIC_REQUIRE(std::constructible_from<view_type, std::span<float>>);
+}
+
+TEST_CASE("rank-0 tensor view is not default constructible and requires backing storage",
+          "[tensor_view]") {
+    using scalar_view_type = tensor_view<float, domain::no_quantization<float>, tensor_shape<0>>;
+    STATIC_REQUIRE_FALSE(std::default_initializable<scalar_view_type>);
+
+    auto value = std::to_array<float>({3.5F});
+    scalar_view_type scalar_view(value, tensor_shape<0>{});
+    REQUIRE(scalar_view.data() == value.data());
+    REQUIRE(scalar_view.size() == 1);
+    REQUIRE_FALSE(scalar_view.empty());
+    REQUIRE(scalar_view[] == 3.5F);
 }

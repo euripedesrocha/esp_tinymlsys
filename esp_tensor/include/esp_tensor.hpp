@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <concepts>
@@ -5,6 +7,7 @@
 #include <memory_resource>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "esp_tensor_concepts.hpp"
 #include "esp_tensor_domain.hpp"
@@ -43,6 +46,7 @@ public:
      */
     explicit tensor(const shape_type& shape, Domain domain = {},
                     std::pmr::memory_resource* resource = std::pmr::get_default_resource())
+        pre(resource != nullptr)
         : storage_data(resource), shape_v(shape), domain_v(domain) {
         storage_data.resize(detail::logical_element_count(shape_v));
     }
@@ -61,25 +65,39 @@ public:
     /**
      * @brief Move construction transfers tensor storage and metadata.
      */
-    tensor(tensor&&) noexcept = default;
+    tensor(tensor&& other) noexcept(std::is_nothrow_move_constructible_v<Domain>)
+        : storage_data(std::move(other.storage_data)), shape_v(std::exchange(other.shape_v, {})),
+          domain_v(std::move(other.domain_v)) {}
 
     /**
      * @brief Copy assignment preserves the source tensor's memory resource.
      */
     tensor& operator=(const tensor& other) {
         if (this != &other) {
-            auto copy = tensor(other);
-            std::destroy_at(this);
-            std::construct_at(this, std::move(copy));
+            storage_type copy(other.storage_data, other.storage_data.get_allocator());
+            Domain domain_copy(other.domain_v);
+            std::destroy_at(&storage_data);
+            std::construct_at(&storage_data, std::move(copy));
+            shape_v = other.shape_v;
+            domain_v = std::move(domain_copy);
         }
 
         return *this;
     }
 
     /**
-     * @brief Move assignment transfers tensor storage and metadata.
+     * @brief Move assignment transfers tensor storage, memory resource, and metadata.
      */
-    tensor& operator=(tensor&&) noexcept = default;
+    tensor& operator=(tensor&& other) noexcept(std::is_nothrow_move_assignable_v<Domain>) {
+        if (this != &other) {
+            std::destroy_at(&storage_data);
+            std::construct_at(&storage_data, std::move(other.storage_data));
+            shape_v = std::exchange(other.shape_v, {});
+            domain_v = std::move(other.domain_v);
+        }
+
+        return *this;
+    }
 
     /**
      * @brief Returns the tensor rank.
@@ -186,7 +204,9 @@ private:
             self.data(), detail::make_extents(self.shape_v));
     }
 
-    std::pmr::vector<typename domain_type::value_type> storage_data;
+    using storage_type = std::pmr::vector<typename domain_type::value_type>;
+
+    storage_type storage_data;
     shape_type shape_v{};
     Domain domain_v{};
 };

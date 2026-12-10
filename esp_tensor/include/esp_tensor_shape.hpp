@@ -1,10 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <array>
 #include <concepts>
 #include <cstddef>
-#include <functional>
-#include <numeric>
+#include <limits>
 #include <utility>
 
 #include "esp_tensor_mdspan_compat.hpp"
@@ -52,7 +53,9 @@ public:
      * @brief Returns the extent of one axis.
      *
      */
-    [[nodiscard]] constexpr size_type operator[](size_type axis) const { return values[axis]; }
+    [[nodiscard]] constexpr size_type operator[](size_type axis) const pre(axis < Rank) {
+        return values[axis];
+    }
 
     /**
      * @brief Returns an iterator to the first extent.
@@ -127,7 +130,17 @@ template <class Shape>
  * all depend on the tensor's logical size rather than its rank alone.
  */
 [[nodiscard]] constexpr std::size_t logical_element_count(const Shape& shape) {
-    return std::accumulate(shape.begin(), shape.end(), std::size_t{1}, std::multiplies<>{});
+    for (const auto extent : shape) {
+        if (extent == 0) {
+            return 0;
+        }
+    }
+    std::size_t total = 1;
+    for (const auto extent : shape) {
+        contract_assert(total <= std::numeric_limits<std::size_t>::max() / extent);
+        total *= extent;
+    }
+    return total;
 }
 
 } // namespace detail

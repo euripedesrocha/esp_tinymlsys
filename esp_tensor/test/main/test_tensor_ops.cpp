@@ -82,6 +82,7 @@ TEST_CASE("add accepts view operands and rejects owning tensors", "[ops]") {
     STATIC_REQUIRE(add_invocable<view_type&, view_type, view_type&>);
     STATIC_REQUIRE(add_invocable<view_type, view_type, view_type&>);
     STATIC_REQUIRE(add_invocable<view_type&, view_type&, view_type>);
+    STATIC_REQUIRE_FALSE(add_invocable<view_type&, view_type&, const_view_type&>);
     STATIC_REQUIRE_FALSE(add_invocable<owner_type&, owner_type&, owner_type&>);
 }
 

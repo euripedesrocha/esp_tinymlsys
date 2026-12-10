@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <cstddef>
@@ -58,6 +60,11 @@ concept contiguous_borrowed_view = std::ranges::view<std::remove_cvref_t<T>> &&
 template <class T>
 concept tensor_view_like = tensor_type<T> && contiguous_borrowed_view<T>;
 
+template <class T>
+concept mutable_tensor_view_like =
+    tensor_view_like<T> &&
+    !std::is_const_v<std::remove_pointer_t<decltype(std::declval<T&>().data())>>;
+
 template <class TensorLike, class ValueType, class Shape, class Domain>
 concept compatible_tensor_type = tensor_type<TensorLike> && requires(TensorLike& tensor) {
     { tensor.data() } -> std::convertible_to<const ValueType*>;
@@ -67,7 +74,8 @@ concept compatible_tensor_type = tensor_type<TensorLike> && requires(TensorLike&
 
 template <class Range, class ValueType>
 concept contiguous_tensor_source =
-    std::ranges::contiguous_range<Range> && std::ranges::sized_range<Range> &&
+    std::ranges::borrowed_range<Range> && std::ranges::contiguous_range<Range> &&
+    std::ranges::sized_range<Range> &&
     std::same_as<std::remove_cv_t<detail::range_element_t<Range>>, ValueType> &&
     requires(Range& range) {
         { std::ranges::data(range) } -> std::convertible_to<detail::range_element_t<Range>*>;

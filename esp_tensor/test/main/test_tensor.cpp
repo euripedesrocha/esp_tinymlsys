@@ -159,22 +159,33 @@ TEST_CASE("tensor move construction transfers storage and metadata", "[tensor]")
     REQUIRE(moved.shape() == tensor_shape{2, 2});
     REQUIRE(moved.data()[0] == 1);
     REQUIRE(moved.data()[3] == 4);
+    REQUIRE(source.empty());
+    REQUIRE(source.shape() == tensor_shape{0, 0});
 }
 
-TEST_CASE("tensor move assignment transfers storage and metadata", "[tensor]") {
-    tensor source(tensor_shape{2, 2}, test_domain{});
-    tensor destination(tensor_shape{1, 1}, test_domain{});
+TEST_CASE("tensor move assignment transfers storage, resource, and resets source shape",
+          "[tensor]") {
+    counting_resource source_resource;
+    counting_resource destination_resource;
+    tensor source(tensor_shape{2, 2}, test_domain{}, &source_resource);
+    tensor destination(tensor_shape{1, 1}, test_domain{}, &destination_resource);
     source.data()[0] = 1;
     source.data()[3] = 4;
 
     const auto* source_data = source.data();
+    const auto source_allocs_before = source_resource.allocations;
+    const auto dest_deallocs_before = destination_resource.deallocations;
     destination = std::move(source);
 
+    REQUIRE(source_resource.allocations == source_allocs_before);
+    REQUIRE(destination_resource.deallocations == dest_deallocs_before + 1);
     REQUIRE(destination.data() == source_data);
     REQUIRE(destination.size() == 4);
     REQUIRE(destination.shape() == tensor_shape{2, 2});
     REQUIRE(destination.data()[0] == 1);
     REQUIRE(destination.data()[3] == 4);
+    REQUIRE(source.empty());
+    REQUIRE(source.shape() == tensor_shape{0, 0});
 }
 
 TEST_CASE("tensor supports fixed point domain", "[tensor]") {

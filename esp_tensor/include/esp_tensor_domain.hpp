@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Euripedes Rocha
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <concepts>
@@ -44,7 +46,8 @@ template <supported_integer T> struct fixed_point {
  * standard affine quantization formula.
  *
  */
-template <class Scale = float, class ZeroPoint = std::int32_t> struct affine {
+template <std::floating_point Scale = float, std::signed_integral ZeroPoint = std::int32_t>
+struct affine {
     /** @brief Integer storage type used by this quantized domain. */
     using value_type = std::int8_t;
     /** @brief Type used to store the affine scale parameter. */
