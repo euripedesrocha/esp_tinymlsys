@@ -1,19 +1,17 @@
 idf_component_register(
-    SRCS "esp_tensor.cpp" "esp_tensor_dot_s16_esp32s3.S"
+    SRCS "esp_tensor_dot_s16_esp32s3.S"
     INCLUDE_DIRS "include"
     REQUIRES esp-nn esp-dsp
 )
 
-set(esp_tensor_contract_mode enforce)
-if(CONFIG_ESP_TENSOR_CONTRACT_MODE_IGNORE)
-    set(esp_tensor_contract_mode ignore)
+if(NOT CONFIG_COMPILER_CXX_EXCEPTIONS)
+    message(FATAL_ERROR "esp_tensor requires CONFIG_COMPILER_CXX_EXCEPTIONS=y")
 endif()
 
+target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_26)
 target_compile_options(${COMPONENT_LIB} PUBLIC
-    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++26>
     $<$<COMPILE_LANGUAGE:CXX>:-fcontracts>
     $<$<COMPILE_LANGUAGE:CXX>:-freflection>
-    $<$<COMPILE_LANGUAGE:CXX>:-fcontract-evaluation-semantic=${esp_tensor_contract_mode}>
 )
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
