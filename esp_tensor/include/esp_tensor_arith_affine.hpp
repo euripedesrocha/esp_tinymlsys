@@ -280,7 +280,8 @@ inline void add_impl(const detail::affine_tensor_view auto lhs,
                      const detail::affine_tensor_view auto rhs, detail::affine_tensor_view auto out,
                      const arith::affine_add_plan& plan) {
     if constexpr (hal::active_target() == hal::target::esp32s3 ||
-                  hal::active_target() == hal::target::esp32p4) {
+                  hal::active_target() == hal::target::esp32p4 ||
+                  hal::active_target() == hal::target::esp32s31) {
         detail::esp_nn::add(lhs, rhs, out, plan);
         return;
     }

@@ -26,7 +26,8 @@ pre(lhs.shape() == rhs.shape()) pre(out.size() == 1) {
 
     if constexpr (std::same_as<input_value_type, float> && std::same_as<output_value_type, float>) {
         if constexpr (hal::active_target() == hal::target::esp32s3 ||
-                      hal::active_target() == hal::target::esp32p4) {
+                      hal::active_target() == hal::target::esp32p4 ||
+                      hal::active_target() == hal::target::esp32s31) {
             [[maybe_unused]] const bool ok =
                 detail::backend::dot_f32(lhs.data(), rhs.data(), out.data(), lhs.size());
             contract_assert(ok);

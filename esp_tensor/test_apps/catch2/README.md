@@ -8,7 +8,7 @@ Run commands from the repository root; pytest builds the app for the selected ta
 pytest esp_tensor/test_apps/catch2/pytest_catch2_console.py
 ```
 
-Select another supported target (`esp32s3`, `esp32c6`, or `esp32p4` on hardware — `esp-emu` 0.51.0 does not yet emulate ESP32-P4 RISC-V PIE instructions in `esp-dsp`):
+Select another supported target (`esp32s3`, `esp32c6`, or `esp32p4` / `esp32s31` on hardware — `esp-emu` 0.51.0 does not yet emulate RISC-V PIE instructions in `esp-dsp`):
 
 ```sh
 pytest esp_tensor/test_apps/catch2/pytest_catch2_console.py --target esp32c6

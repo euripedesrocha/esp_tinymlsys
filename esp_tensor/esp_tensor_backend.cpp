@@ -4,7 +4,8 @@
 
 #include "sdkconfig.h"
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4) ||                    \
+    defined(CONFIG_IDF_TARGET_ESP32S31)
 #include "dsps_dotprod.h"
 #include "esp_err.h"
 #include "esp_nn.h"
@@ -19,7 +20,8 @@ extern "C" std::int64_t esp_tensor_dot_s16_raw_esp32s3(const std::int16_t* lhs,
 
 namespace esp::tensor::detail::backend {
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32P4) ||                    \
+    defined(CONFIG_IDF_TARGET_ESP32S31)
 
 void add_affine_s8(const std::int8_t* lhs, const std::int8_t* rhs, std::int8_t* out,
                    const std::size_t size, const affine_add_s8_params& params) noexcept {

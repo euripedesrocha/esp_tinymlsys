@@ -236,6 +236,8 @@ TEST_CASE("hal active_target detects configured ESP-IDF target without prior sdk
     STATIC_REQUIRE(hal::active_target() == hal::target::esp32s3);
 #elif defined(CONFIG_IDF_TARGET_ESP32P4)
     STATIC_REQUIRE(hal::active_target() == hal::target::esp32p4);
+#elif defined(CONFIG_IDF_TARGET_ESP32S31)
+    STATIC_REQUIRE(hal::active_target() == hal::target::esp32s31);
 #else
     STATIC_REQUIRE(hal::active_target() == hal::target::unknown);
 #endif

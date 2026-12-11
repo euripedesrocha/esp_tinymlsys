@@ -13,6 +13,7 @@ enum class target : uint8_t {
     unknown,
     esp32s3,
     esp32p4,
+    esp32s31,
 };
 
 [[nodiscard]] consteval target active_target() {
@@ -20,6 +21,8 @@ enum class target : uint8_t {
     return target::esp32s3;
 #elif defined(CONFIG_IDF_TARGET_ESP32P4)
     return target::esp32p4;
+#elif defined(CONFIG_IDF_TARGET_ESP32S31)
+    return target::esp32s31;
 #else
     return target::unknown;
 #endif

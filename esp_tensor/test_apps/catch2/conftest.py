@@ -64,7 +64,7 @@ def build_dir(pytestconfig, app_path, target):
     if profile.is_file():
         defaults.append(profile)
     command = ["idf.py"]
-    if target == "linux":
+    if target in ("linux", "esp32s31"):
         command.append("--preview")
     command.extend(
         [
