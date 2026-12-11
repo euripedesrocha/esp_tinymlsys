@@ -1,0 +1,15 @@
+dependencies:
+  idf: ">=6.0"
+  esp_contracts: "^0.1.0"
+  esp_platform_cpp: "^0.1.0"
+description: C++26 microbenchmark timing, statistics and reporting for ESP-IDF
+files:
+  use_gitignore: true
+license: Apache-2.0
+repository: https://github.com/euripedesrocha/esp_tinymlsys.git
+tags:
+  - esp-idf
+  - benchmark
+  - performance
+url: https://github.com/euripedesrocha/esp_tinymlsys/tree/main/esp_benchmark
+version: 0.1.0

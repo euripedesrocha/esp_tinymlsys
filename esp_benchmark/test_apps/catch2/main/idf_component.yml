@@ -1,0 +1,12 @@
+dependencies:
+  esp_contracts:
+    version: '*'
+    override_path: ../../../../esp_contracts
+  esp_platform_cpp:
+    version: '*'
+    override_path: ../../../../esp_platform_cpp
+  esp_benchmark:
+    version: '*'
+    override_path: ../../..
+  espressif/catch2:
+    version: '^3.16.0'

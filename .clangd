@@ -2,7 +2,7 @@
 # The editor selects the clangd executable; this file cannot select it.
 # Current clangd releases still cannot fully parse GCC 16 reflection/contracts.
 CompileFlags:
-  CompilationDatabase: esp_tensor/test/build
+  CompilationDatabase: esp_tensor/test_apps/catch2/build_esp32s3_core
   # Keep parsing after unsupported C++26 syntax so later overload resolution
   # does not use an incomplete AST. Preserve the original diagnostics.
   # Stub out C++26 contract syntax for clangd only (GCC 16 compiles real contracts).
@@ -55,3 +55,8 @@ If:
   PathMatch: esp_platform_cpp/test_apps/host/.*
 CompileFlags:
   CompilationDatabase: esp_platform_cpp/test_apps/host/build_linux_unit
+---
+If:
+  PathMatch: esp_benchmark/.*
+CompileFlags:
+  CompilationDatabase: esp_benchmark/test_apps/catch2/build_esp32s3_core
