@@ -29,6 +29,12 @@ esp_tinymlsys/
 - [esp_tensor](esp_tensor/README.md) provides tensor storage, views, domains,
   arithmetic, and kernels.
 
+## Building examples and tests
+
+The examples and test apps use ESP-IDF Build System v2. Use an ESP-IDF checkout
+that provides `tools/cmakev2/idf.cmake` and CMake 3.24 or newer to build all
+apps. Run `idf.py -C <app-directory> build` from the repository root.
+
 ## Research Scope
 
 The project is scoped around some questions:

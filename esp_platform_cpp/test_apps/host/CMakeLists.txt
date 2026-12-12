@@ -3,6 +3,9 @@
 
 cmake_minimum_required(VERSION 3.22)
 
+include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)
+project(esp_platform_cpp_host_tests C CXX ASM)
+
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/cpm.cmake)
 CPMAddPackage(
     NAME mimicpp
@@ -14,6 +17,4 @@ CPMAddPackage(
         "MIMICPP_INSTALL OFF"
         "MIMICPP_CONFIG_STACKTRACE off"
 )
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-idf_build_set_property(MINIMAL_BUILD ON)
-project(esp_platform_cpp_host_tests)
+idf_project_default()

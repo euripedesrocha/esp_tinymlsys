@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-idf_build_set_property(MINIMAL_BUILD ON)
-project(esp_memory_catch2_tests)
+include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)
+project(esp_memory_catch2_tests C CXX ASM)
+idf_project_default()

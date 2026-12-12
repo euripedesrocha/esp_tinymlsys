@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.24)
 
 set(CMAKE_VERIFY_INTERFACE_HEADER_SETS ON)
 
+include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)
+project(esp_tensor_catch2_tests C CXX ASM)
+
 if(IDF_TARGET STREQUAL "linux")
     include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/cpm.cmake)
     CPMAddPackage(NAME rapidcheck GITHUB_REPOSITORY emil-e/rapidcheck
@@ -11,6 +14,4 @@ if(IDF_TARGET STREQUAL "linux")
                 "RC_INSTALL_ALL_EXTRAS OFF")
 endif()
 
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-idf_build_set_property(MINIMAL_BUILD ON)
-project(esp_tensor_catch2_tests)
+idf_project_default()

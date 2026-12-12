@@ -9,4 +9,4 @@ dependencies:
     version: '*'
     override_path: ../../..
   espressif/catch2:
-    version: '*'
+    version: '^3.16.0'

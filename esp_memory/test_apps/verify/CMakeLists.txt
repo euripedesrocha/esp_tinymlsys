@@ -1,10 +1,11 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-idf_build_set_property(MINIMAL_BUILD ON)
-project(esp_memory_verify)
+include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)
+project(esp_memory_verify C CXX ASM)
+idf_project_default()
 
-foreach(verify_target __idf_esp_memory __idf_main)
+foreach(verify_component esp_memory main)
+    idf_component_get_property(verify_target ${verify_component} COMPONENT_TARGET)
     if(TARGET ${verify_target} AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(
             ${verify_target}
