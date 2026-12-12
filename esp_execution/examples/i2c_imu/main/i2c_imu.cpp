@@ -15,7 +15,7 @@
 #include "esp_execution/ext/sequence.hpp"
 #include "esp_execution/freertos/task_context.hpp"
 #include "esp_execution/freertos/wait.hpp"
-#include "esp_platform_cpp/i2c.hpp"
+#include "esp_i2c_cpp.hpp"
 #include "lsm6ds3_fifo.hpp"
 
 namespace {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
 
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_gptimer_cpp.hpp"
 
 #include <limits>
 

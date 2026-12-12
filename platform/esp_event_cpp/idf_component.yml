@@ -1,0 +1,11 @@
+dependencies:
+  idf:
+    version: ">=6.0"
+  esp_platform_cpp: "^0.1.0"
+description: C++26 RAII wrappers for ESP-IDF event loops and handler registrations
+files:
+  use_gitignore: true
+license: Apache-2.0
+repository: https://github.com/euripedesrocha/esp_tinymlsys.git
+url: https://github.com/euripedesrocha/esp_tinymlsys/tree/main/platform/esp_event_cpp
+version: 0.1.0

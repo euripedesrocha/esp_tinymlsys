@@ -15,7 +15,7 @@
 #include "esp_freertos_cpp_test/support.hpp"
 #include "esp_execution/freertos/wait.hpp"
 #include "esp_execution/idf/gptimer_sender.hpp"
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_gptimer_cpp.hpp"
 #include "esp_execution_test/freertos.hpp"
 
 namespace {

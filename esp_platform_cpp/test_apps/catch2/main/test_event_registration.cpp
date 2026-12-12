@@ -12,7 +12,7 @@
 
 #include "esp_freertos_cpp/semaphore.hpp"
 #include "esp_platform_cpp/error.hpp"
-#include "esp_platform_cpp/event.hpp"
+#include "esp_event_cpp.hpp"
 
 namespace {
 using esp::freertos::binary_semaphore;

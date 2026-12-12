@@ -7,6 +7,14 @@ dependencies:
     version: "^0.1.0"
     rules:
       - if: "target != linux"
+  esp_gptimer_cpp:
+    version: "^0.1.0"
+    rules:
+      - if: "target != linux"
+  esp_i2c_cpp:
+    version: "^0.1.0"
+    rules:
+      - if: "target != linux"
 description: C++26 execution vocabulary and FreeRTOS execution resources for ESP-IDF
 examples:
   - path: examples/basic

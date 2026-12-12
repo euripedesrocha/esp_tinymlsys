@@ -1,6 +1,7 @@
 dependencies:
   idf: ">=6.0"
   esp_contracts: "^0.1.0"
+  esp_platform_cpp: "^0.1.0"
   espressif/esp-nn:
     version: "^1.2.1"
     rules:

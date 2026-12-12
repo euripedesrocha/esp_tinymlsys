@@ -9,6 +9,7 @@
 #include <type_traits>
 
 #include "esp_heap_caps.h"
+#include "esp_platform_cpp/target.hpp"
 #include "sdkconfig.h"
 
 namespace esp::memory {
@@ -29,63 +30,15 @@ inline constexpr uint32_t simd_cap = 0;
 
 constexpr std::size_t natural_alignment = alignof(std::max_align_t);
 
-enum class target : std::uint8_t {
-    unknown,
-    esp32,
-    esp32c2,
-    esp32c3,
-    esp32c5,
-    esp32c6,
-    esp32c61,
-    esp32h2,
-    esp32h21,
-    esp32h4,
-    esp32p4,
-    esp32s2,
-    esp32s3,
-    esp32s31,
-};
-
 enum class alignment_profile : std::uint8_t {
     accelerator,
 };
 
-inline constexpr target current_target =
-#ifdef CONFIG_IDF_TARGET_ESP32
-    target::esp32;
-#elifdef CONFIG_IDF_TARGET_ESP32C2
-    target::esp32c2;
-#elifdef CONFIG_IDF_TARGET_ESP32C3
-    target::esp32c3;
-#elifdef CONFIG_IDF_TARGET_ESP32C5
-    target::esp32c5;
-#elifdef CONFIG_IDF_TARGET_ESP32C6
-    target::esp32c6;
-#elifdef CONFIG_IDF_TARGET_ESP32C61
-    target::esp32c61;
-#elifdef CONFIG_IDF_TARGET_ESP32H2
-    target::esp32h2;
-#elifdef CONFIG_IDF_TARGET_ESP32H21
-    target::esp32h21;
-#elifdef CONFIG_IDF_TARGET_ESP32H4
-    target::esp32h4;
-#elifdef CONFIG_IDF_TARGET_ESP32P4
-    target::esp32p4;
-#elifdef CONFIG_IDF_TARGET_ESP32S2
-    target::esp32s2;
-#elifdef CONFIG_IDF_TARGET_ESP32S3
-    target::esp32s3;
-#elifdef CONFIG_IDF_TARGET_ESP32S31
-    target::esp32s31;
-#else
-    target::unknown;
-#endif
-
-template <alignment_profile Profile, target Target = current_target>
+template <alignment_profile Profile, esp::platform::capabilities Caps = esp::platform::active>
 consteval std::size_t alignment_for() {
     if constexpr (Profile == alignment_profile::accelerator) {
-        if constexpr (Target == target::esp32s3 || Target == target::esp32p4) {
-            return 16;
+        if constexpr (Caps.simd_alignment != 0) {
+            return Caps.simd_alignment;
         }
     }
 

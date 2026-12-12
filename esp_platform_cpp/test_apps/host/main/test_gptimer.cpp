@@ -10,7 +10,7 @@
 #include <mimic++/mimic++.hpp>
 #include <platform_test/mock_gptimer.hpp>
 
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_gptimer_cpp.hpp"
 
 namespace {
 namespace finally = mimicpp::finally;

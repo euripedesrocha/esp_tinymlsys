@@ -8,6 +8,15 @@ dependencies:
   esp_platform_cpp:
     version: "*"
     override_path: ../../..
+  esp_event_cpp:
+    version: "*"
+    override_path: ../../../../platform/esp_event_cpp
+  esp_gptimer_cpp:
+    version: "*"
+    override_path: ../../../../platform/esp_gptimer_cpp
+  esp_i2c_cpp:
+    version: "*"
+    override_path: ../../../../platform/esp_i2c_cpp
   esp_freertos_cpp:
     version: "*"
     override_path: ../../../../esp_freertos_cpp

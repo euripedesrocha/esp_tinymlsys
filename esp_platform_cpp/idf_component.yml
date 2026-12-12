@@ -2,7 +2,7 @@ dependencies:
   idf:
     version: ">=6.0"
   esp_contracts: "^0.1.0"
-description: C++26 native resources and services for ESP-IDF
+description: C++26 core error, resource ownership, and target capability primitives for ESP-IDF
 files:
   use_gitignore: true
 license: Apache-2.0

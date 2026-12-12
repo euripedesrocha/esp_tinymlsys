@@ -1,23 +1,21 @@
 # esp_platform_cpp
 
-C++ resource wrappers for ESP-IDF applications. The component owns native driver
-handles and exposes their configuration, operations, and error codes through C++
-interfaces. It can be used directly from a FreeRTOS application.
+`esp_platform_cpp` provides ESP-IDF error handling, reflected resource ownership,
+and compile-time [target capabilities](include/esp_platform_cpp/target.hpp).
+Three components use these primitives to wrap native ESP-IDF resources.
 
-The component provides `esp::platform::gptimer`, a wrapper for ESP-IDF's
-general-purpose hardware timer driver; `esp::platform::i2c` wrappers for native
-I2C master buses and devices; `esp::platform::event_loop` for native event-loop
-ownership; and `esp::platform::event_registration` for handler-registration
-ownership. GPTimer supports counter access, alarms, native interrupt callbacks, and
-native timer resource ownership. I2C provides
-synchronous byte-span transfers.
+| Component | Public header |
+|---|---|
+| `esp_event_cpp` | [`esp_event_cpp.hpp`](../platform/esp_event_cpp/include/esp_event_cpp.hpp) |
+| `esp_gptimer_cpp` | [`esp_gptimer_cpp.hpp`](../platform/esp_gptimer_cpp/include/esp_gptimer_cpp.hpp) |
+| `esp_i2c_cpp` | [`esp_i2c_cpp.hpp`](../platform/esp_i2c_cpp/include/esp_i2c_cpp.hpp) |
 
 ## Requirements
 
 - ESP-IDF 6.0 or newer and a target supporting the peripherals used.
 - A C++26 compiler supporting `-fcontracts` and `-freflection`. The component
   enables both flags.
-- The `esp_freertos_cpp` component.
+- The `esp_contracts` component.
 - `CONFIG_GPTIMER_ISR_CACHE_SAFE` disabled when using the GPTimer wrapper.
 - `CONFIG_COMPILER_CXX_EXCEPTIONS=y` is required because resource acquisition
   reports IDF failures by throwing `std::system_error`.
@@ -25,28 +23,30 @@ synchronous byte-span transfers.
 
 ## Add to an application
 
-For a local checkout, add these dependencies to your application's
-`main/idf_component.yml`, replacing the paths with your checkout location:
+To use the timer from a local checkout, add these dependencies to
+`main/idf_component.yml` and replace the paths with your checkout location.
 
 ```yaml
 dependencies:
+  esp_contracts:
+    version: "*"
+    override_path: /path/to/esp_tinymlsys/esp_contracts
   esp_platform_cpp:
     version: "*"
     override_path: /path/to/esp_tinymlsys/esp_platform_cpp
-  esp_freertos_cpp:
+  esp_gptimer_cpp:
     version: "*"
-    override_path: /path/to/esp_tinymlsys/esp_freertos_cpp
+    override_path: /path/to/esp_tinymlsys/platform/esp_gptimer_cpp
 ```
 
-Declare the dependency in `main/CMakeLists.txt`:
+Declare the dependency in `main/CMakeLists.txt`.
 
 ```cmake
-idf_component_register(SRCS "main.cpp" REQUIRES esp_platform_cpp)
+idf_component_register(SRCS "main.cpp" REQUIRES esp_gptimer_cpp)
 ```
 
-Include `esp_platform_cpp/gptimer.hpp` to use the timer. Build with
-`idf.py build`; the component supplies its C++26, contract, and reflection
-compiler flags.
+Include `esp_gptimer_cpp.hpp` to use the timer. Build with `idf.py build`.
+The component supplies its C++26, contract, and reflection compiler flags.
 `esp_contracts` provides a default `handle_contract_violation` (configurable via `CONFIG_ESP_CONTRACTS_DEFAULT_HANDLER`).
 See [native GPTimer tests](test_apps/catch2/main/test_gptimer.cpp) for wrapper
 usage and the [test-app README](test_apps/catch2/README.md) for build and run
@@ -102,7 +102,7 @@ resource destruction.
 
 ## I2C operations
 
-Include `esp_platform_cpp/i2c.hpp`. Construct `esp::platform::i2c::master_bus`
+Depend on `esp_i2c_cpp` and include `esp_i2c_cpp.hpp`. Construct `esp::platform::i2c::master_bus`
 from an `i2c_master_bus_config_t`, then construct a `device` from that bus and
 an `i2c_device_config_t`. `device::write`, `read`, and `transmit_receive` take
 `std::span` buffers and a `std::chrono::milliseconds` timeout. The combined
@@ -140,8 +140,8 @@ profiles.
 
 ## Event loops and registration
 
-Include `esp_platform_cpp/event.hpp` for custom event-loop ownership and handler
-registration. To own a native custom event loop, pass an
+Depend on `esp_event_cpp` and include `esp_event_cpp.hpp` for custom event-loop
+ownership and handler registration. To own a native custom event loop, pass an
 `esp_event_loop_args_t` to configure its queue and dispatch task; `queue_size`
 must be positive. Construct and destroy the loop from task context. Set `task_name`
 to `nullptr` for manual dispatch, or provide a task name, priority, stack size,

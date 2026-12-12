@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_platform_cpp/event.hpp"
+#include "esp_event_cpp.hpp"
 
 namespace esp::platform {
 event_loop::event_loop(const esp_event_loop_args_t& configuration) : base(&configuration) {}

@@ -12,7 +12,7 @@
 #include <mimic++/mimic++.hpp>
 #include <platform_test/mock_i2c.hpp>
 
-#include "esp_platform_cpp/i2c.hpp"
+#include "esp_i2c_cpp.hpp"
 
 namespace {
 namespace hal = esp::platform::i2c;

@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <catch2/catch_test_macros.hpp>
-#include "esp_platform_cpp/i2c.hpp"
+#include "esp_i2c_cpp.hpp"
 
 namespace esp_platform_test {
 namespace hal = esp::platform::i2c;

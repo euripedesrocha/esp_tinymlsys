@@ -1,8 +1,8 @@
 # Linux platform unit tests
 
-This Catch2 app runs `esp_platform_cpp` wrapper unit tests on Linux, including
-the resource tests. It uses the real wrapper sources with mocked ESP-IDF
-driver calls. For emulator and hardware integration tests, see the [native
+This Catch2 app checks resource ownership and target capabilities on Linux.
+It also tests the GPTimer, I2C, and event components with mocked ESP-IDF driver
+calls. For emulator and hardware integration tests, see the [native
 test README](../catch2/README.md).
 
 Use the workspace ESP-IDF environment and `g++-16`, which supports the C++26

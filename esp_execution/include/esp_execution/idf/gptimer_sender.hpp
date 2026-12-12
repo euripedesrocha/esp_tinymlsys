@@ -10,7 +10,7 @@
 
 #include "esp_execution/continues_on.hpp"
 #include "esp_execution/ext/callback_sender.hpp"
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_gptimer_cpp.hpp"
 #include "esp_execution/freertos/task_context.hpp"
 #include "esp_execution/starts_on.hpp"
 

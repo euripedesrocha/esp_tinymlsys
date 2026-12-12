@@ -13,7 +13,7 @@ endif()
 idf_component_register(
     SRCS ${tensor_sources}
     INCLUDE_DIRS "include"
-    REQUIRES esp_contracts
+    REQUIRES esp_contracts esp_platform_cpp
     PRIV_REQUIRES ${tensor_priv_requires}
 )
 

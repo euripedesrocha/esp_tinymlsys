@@ -1,7 +1,7 @@
 # Native platform tests
 
-This Catch2 app checks the `esp_platform_cpp` GPTimer, I2C, and event
-registration wrappers against the emulator or hardware. Test sources are in
+This Catch2 app checks target capabilities and the GPTimer, I2C, and event
+components in the emulator or on hardware. Test sources are in
 [main](main/). For Linux unit tests, including resource tests, see the
 [host test README](../host/README.md).
 

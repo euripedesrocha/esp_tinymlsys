@@ -5,5 +5,8 @@ dependencies:
   esp_contracts:
     version: "*"
     override_path: ../../../../esp_contracts
+  esp_platform_cpp:
+    version: "*"
+    override_path: ../../../../esp_platform_cpp
   euripedesrocha/esp_memory:
     override_path: ../../..

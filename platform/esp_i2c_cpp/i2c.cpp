@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Euripedes Rocha
 // SPDX-License-Identifier: Apache-2.0
-#include "esp_platform_cpp/i2c.hpp"
+#include "esp_i2c_cpp.hpp"
 #include <cstdint>
 
 namespace esp::platform::i2c {

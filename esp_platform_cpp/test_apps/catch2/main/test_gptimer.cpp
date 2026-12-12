@@ -16,7 +16,7 @@
 #endif
 
 #include "esp_freertos_cpp/semaphore.hpp"
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_gptimer_cpp.hpp"
 
 namespace {
 template <class Handler>

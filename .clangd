@@ -20,7 +20,7 @@ CompileFlags:
     - -fno-tree-switch-conversion
 ---
 If:
-  PathMatch: esp_platform_cpp/.*
+  PathMatch: (esp_platform_cpp|platform/esp_(event|gptimer|i2c)_cpp)/.*
 CompileFlags:
   CompilationDatabase: esp_platform_cpp/test_apps/catch2/build_esp32s3_core
 ---

@@ -11,7 +11,7 @@
 #include "esp_execution/freertos/isr_latch.hpp"
 #include "esp_execution/scheduler.hpp"
 #include "esp_platform_cpp/error.hpp"
-#include "esp_platform_cpp/gptimer.hpp"
+#include "esp_gptimer_cpp.hpp"
 
 namespace esp::execution::idf {
 

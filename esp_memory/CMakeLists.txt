@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "esp_memory_resource.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES esp_contracts heap
+    REQUIRES esp_contracts esp_platform_cpp heap
     PRIV_REQUIRES esp_hw_support log
 )
 

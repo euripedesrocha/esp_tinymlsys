@@ -9,7 +9,9 @@ C++26 sender/receiver vocabulary, portable extensions, and FreeRTOS / ESP-IDF sc
 
 - ESP-IDF `>= 6.0`
 - A C++26 compiler supporting `-fcontracts` and `-freflection` (enabled by the component's `CMakeLists.txt`)
-- Dependencies: `freertos`, [`esp_freertos_cpp`](../esp_freertos_cpp/README.md), `log`; on non-Linux targets also [`esp_platform_cpp`](../esp_platform_cpp/README.md), `esp_system`, and `esp_driver_gpio`
+- All builds depend on `esp_contracts`, `freertos`, `esp_freertos_cpp`, and `log`.
+  Embedded builds also depend on `esp_platform_cpp`, `esp_gptimer_cpp`,
+  `esp_i2c_cpp`, `esp_system`, and `esp_driver_gpio`.
 - Driver Kconfig constraints:
   - `idf::gptimer_source` requires `CONFIG_SOC_GPTIMER_SUPPORTED` and `CONFIG_GPTIMER_ISR_CACHE_SAFE=n`
   - `idf::i2c_endpoint` requires `CONFIG_SOC_I2C_SUPPORTED` and `CONFIG_I2C_ISR_IRAM_SAFE=n`

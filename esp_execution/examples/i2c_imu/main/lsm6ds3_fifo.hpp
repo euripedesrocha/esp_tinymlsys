@@ -20,7 +20,7 @@
 #include "esp_execution/ext/sequence.hpp"
 #include "esp_execution/idf/gpio_source.hpp"
 #include "esp_execution/idf/i2c_endpoint.hpp"
-#include "esp_platform_cpp/i2c.hpp"
+#include "esp_i2c_cpp.hpp"
 
 // LSM6DS3TR-C datasheet, sections 5.5.6 and 9. FIFO words are read from
 // 0x3e/0x3f as individual 16-bit entries; do not assume ordinary register

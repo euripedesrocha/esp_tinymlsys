@@ -25,7 +25,7 @@
 #include "esp_execution/support/completion_signatures.hpp"
 #include "esp_execution/support/environment.hpp"
 #include "esp_freertos_cpp/critical_section.hpp"
-#include "esp_platform_cpp/i2c.hpp"
+#include "esp_i2c_cpp.hpp"
 
 #if defined(CONFIG_I2C_ISR_IRAM_SAFE) && CONFIG_I2C_ISR_IRAM_SAFE
 #error "i2c_endpoint requires CONFIG_I2C_ISR_IRAM_SAFE=n"

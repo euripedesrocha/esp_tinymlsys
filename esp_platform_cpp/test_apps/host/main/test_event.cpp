@@ -9,7 +9,7 @@
 #include <mimic++/mimic++.hpp>
 #include <platform_test/mock_event.hpp>
 
-#include "esp_platform_cpp/event.hpp"
+#include "esp_event_cpp.hpp"
 
 namespace {
 namespace finally = mimicpp::finally;

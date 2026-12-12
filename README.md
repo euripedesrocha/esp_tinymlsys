@@ -9,15 +9,17 @@ general-purpose ML runtime too early.
 
 ```text
 esp_tinymlsys/
-├── esp_platform_cpp/ # Native ESP-IDF resources and services
+├── esp_platform_cpp/ # ESP-IDF errors, ownership, and target capabilities
+├── platform/       # ESP-IDF event, GPTimer, and I2C wrappers
 ├── esp_freertos_cpp/ # FreeRTOS ownership and synchronization
 ├── esp_execution/ # C++26 senders, receivers, and scheduling resources
 ├── esp_memory/    # Memory resources and allocation policy experiments
 └── esp_tensor/    # Tensor views, tensor ownership, numeric domains, kernels
 ```
 
-- [esp_platform_cpp](esp_platform_cpp/README.md) provides native GPTimer and I2C
-  resource wrappers.
+- [esp_platform_cpp](esp_platform_cpp/README.md) provides ESP-IDF error handling,
+  resource ownership, and target capabilities.
+- [platform](platform/) contains the ESP-IDF event, GPTimer, and I2C components.
 - [esp_freertos_cpp](esp_freertos_cpp/README.md) provides FreeRTOS wrappers and chrono
   adaptations.
 - [esp_execution](esp_execution/README.md) provides sender/receiver algorithms and
